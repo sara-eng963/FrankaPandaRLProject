@@ -1,11 +1,42 @@
 # SAC experiment workflow
 
+This document describes SAC research protocols and historical experiments. The
+[shared environment](Environment-Design.md) is algorithm-independent and requires
+none of these checkpoints or curricula. Its standard interface is normalized 21/7;
+SAC experiments retain their own explicitly selected historical representations.
+
+## Scope and validation status
+
+| Configuration | Observations / actions | Task distinction |
+|---|---|---|
+| Shared general environment | Normalized 21 / normalized 7 | Randomized 3–6 cm spheres, mixed EE-tube/arm-sweep sampling; fixed diagnostic mode also available |
+| C04–C08 historical reaching | Raw 14 / normalized 7 | Historical reaching distributions and adapter-owned scaling/joint shaping |
+| C09–C12 historical configurations | Normalized 14 / normalized 7 | Reaching or avoidance/reset distributions selected by curriculum/stage |
+| C13 | Normalized 14 by default; optional 21 / normalized 7 | Fresh autonomous P25 mixture; optional C09 hyperparameter profile |
+| C14–C16 lineage | Normalized 21 / normalized 7 | Protected continuations with curriculum-specific task mixtures |
+
+The shared builder uses progress=20, step=0.01, success/failure=10,
+joint-limit weight=0.02 and margin=0.20 rad, obstacle weight=0.10 and safety distance
+0.05 m. These must not be projected backward onto every historical configuration:
+legacy low-level tests use their own weights, earlier SAC reaching defaults disable
+obstacle shaping, and later avoidance stages enable it explicitly. Likewise, a
+14-dimensional checkpoint must not be fed the standard 21-dimensional observations.
+
+The maintainer reported post-reorganization, pre-merge environment regressions and
+selective loading/single-step use of **C16 Run_001 `final.mat`**. See the
+[confirmed validation record](Environment-Design.md#confirmed-runtime-validation).
+No independent post-merge rerun, optimizer equivalence, uninterrupted continuation,
+full-session restoration, benchmark equivalence or verification of other checkpoints
+is claimed. Protocol thresholds below describe selection rules, not new benchmark
+measurements. Dated implementation-only and 2026-11-23 verification notes remain
+historical evidence, with their original scope.
+
 ## C13: autonomous joint reaching and avoidance from scratch
 
 From the project directory, the exact MATLAB training invocation is:
 
 ```matlab
-addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
+addpath('Scripts/SAC');
 result = SAC_Experiment(struct('curriculum',13,'mode',"train"));
 ```
 
@@ -115,7 +146,7 @@ normalization and all reward/termination calculations are unchanged.
 Exact evaluation-only diagnostic invocation from the project directory:
 
 ```matlab
-addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
+addpath('Scripts/SAC','Scripts/Diagnostics');
 diagnostic = diagnoseC13LinkClearanceObservations();
 ```
 
@@ -130,12 +161,14 @@ nonzero obstacle shaping are exercised. A boundary-joint diagnostic pose omits
 only reset's start-workspace constraint to isolate a physical joint-limit
 rejection; both representations use the same physical state and parameters.
 All returned observations must be finite. The report contains per-case rewards,
-failure codes and numerical comparison errors. The diagnostic has not been run.
+failure codes and numerical comparison errors. The original diagnostic edit was
+source-only; no standalone run of this diagnostic is included in the supplied
+handover validation evidence.
 
 Exact 21-input training invocation from the project directory:
 
 ```matlab
-addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
+addpath('Scripts/SAC');
 result = SAC_Experiment(struct('curriculum',13,'mode',"train", ...
     'c13LinkClearanceObservations',true));
 ```
@@ -196,7 +229,7 @@ snapshot and comparison result.
 Exact MATLAB invocation from the project directory:
 
 ```matlab
-addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
+addpath('Scripts/SAC');
 result = SAC_Experiment(struct('curriculum',13,'mode',"train", ...
     'c13LinkClearanceObservations',true,'c13UseC09Hyperparameters',true));
 ```
@@ -207,14 +240,15 @@ termination, episode probabilities, P25 restriction, 200000 autonomous
 interactions, evaluation every 100 episodes, exact validation bank and best
 checkpoint eligibility remain unchanged. Training still uses
 `Plots="training-progress"` and `Verbose=true`. Baseline evaluation still runs
-before `train` opens the monitor. This new profile has not been executed or tested.
+before `train` opens the monitor. The original profile edit was source-only; this
+documentation revision does not rerun or revalidate that historical experiment.
 
 ## C14: protected continuation of the successful 21-input C13 agent
 
 Exact MATLAB invocation from the project directory:
 
 ```matlab
-addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
+addpath('Scripts/SAC');
 result = SAC_Experiment(struct('curriculum',14,'mode',"train"));
 ```
 
@@ -296,8 +330,9 @@ both experiment `cfg` and the inherited environment `envCfg`, exact banks,
 source hashes, runtime options, RNG and preservation evidence.
 
 The starting C13 files, its experiment directory and all earlier curricula remain
-untouched. C14 has been implemented as source edits only; its baseline checks,
-checkpoint protection and training have not been executed or tested.
+untouched by this protocol. At the original implementation handoff, the C14 edit
+was source-only and its baseline/protection/training checks were not run as part of
+that edit. That historical note is not a current claim that C14 never trained.
 
 ### C14 deterministic versus stochastic behavior diagnostic
 
@@ -305,7 +340,7 @@ The evaluation-only diagnostic compares exactly
 `Training_Results/SAC/C14/Run_001/starting.mat` and `final.mat`:
 
 ```matlab
-addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
+addpath('Scripts/SAC','Scripts/Diagnostics');
 report = diagnoseC14PolicyBehavior();
 ```
 
@@ -358,15 +393,15 @@ exploration flag before/after evaluation. SHA-256 comparisons verify that both
 checkpoints and `config.mat` remain unchanged. Only one agent and its replay
 inspection snapshot are retained at a time. It prints eight concise numerical
 summary lines and returns the full report; it does not train, insert replay,
-write files or save/modify agents. This diagnostic has been added as source only
-and has not been executed or tested.
+write files or save/modify agents. The original diagnostic edit was source-only;
+no standalone diagnostic result is included in the supplied handover evidence.
 
 ### C14 active-obstacle policy diagnostic only
 
 Run only the saved active-obstacle comparison with:
 
 ```matlab
-addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
+addpath('Scripts/SAC','Scripts/Diagnostics');
 obstacleReport = diagnoseC14PolicyBehavior("obstacles");
 ```
 
@@ -417,14 +452,15 @@ All existing read-only agent-state comparisons, source MAT SHA-256 checks and
 caller RNG restoration apply to both modes. The obstacle mode prints concise
 aggregate summaries and returns aggregate/per-repetition tables without writing
 files, training or changing weights, optimizer state, replay or saved agents.
-This extension has not been executed or tested.
+The extension was originally handed over as source-only; its standalone runtime
+verification is not included in the supplied handover evidence.
 
 ## C15: native SAC continuation with P25/P50 training
 
 From the project directory, the exact MATLAB training invocation is:
 
 ```matlab
-addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
+addpath('Scripts/SAC');
 result = SAC_Experiment(struct('curriculum',15,'mode',"train"));
 ```
 
@@ -520,15 +556,16 @@ category CSVs preserve separate outcomes for all six training categories.
 Source-file checksums and complete-agent preservation reports are saved.
 All C14 source checkpoints and previous experiments remain untouched.
 
-This implementation was edited and inspected as source only. No commands,
-MATLAB, tests, diagnostics, simulations or training were executed.
+**Historical implementation note:** the original source-edit review did not run
+MATLAB, diagnostics, simulations or training. Current reported environment and
+final-agent checks are recorded separately in the validation summary above.
 
 ## C16: full-path P100-focused continuation of the selected C15 final agent
 
 From the project directory, the exact MATLAB training invocation is:
 
 ```matlab
-addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
+addpath('Scripts/SAC');
 result = SAC_Experiment(struct('curriculum',16,'mode',"train"));
 ```
 
@@ -644,30 +681,35 @@ immutable C16 protected starting file are verified unchanged afterward.
 `mode="evaluate"` performs the same strict read-only source and baseline
 verification without reserving a run or writing results. No demonstrations,
 imitation loss, replay injection, custom action sampling or external control
-actions are enabled. Implementation and review were source edits only; no
-commands, MATLAB, tests, diagnostics, simulations or training were executed.
+actions are enabled. The original implementation/review was source-only. The later
+reported selective C16 `final.mat` load and general-environment step are verified
+within their stated scope; they do not revalidate this entire training protocol.
 
 ## Active architecture
 
 `Scripts/SAC/SAC_Experiment.m` is a function entry point with a configuration block
-near its beginning. It owns agent loading/creation, deterministic evaluation,
-explicit training, checkpoint selection and provenance. It does not consume base
+near its beginning. It owns agent loading/creation, deterministic and protocol-specific
+stochastic evaluation, explicit training, checkpoint selection and provenance. It does not consume base
 workspace variables. `Scripts/SAC/SAC_Environment.m` owns normalized actions, the
 joint-limit reward term, ready-state construction and nearby-goal resets.
 Its file-local callbacks are valid MATLAB function handles; keep the file and
 `Scripts/SAC` on the path when restoring saved callbacks.
 
-The core reset, step, FK and collision modules are unchanged. The normalized
-adapter multiplies all seven actions by 0.01 rad, without clipping. The step
-function retains its success, invalid-action, joint-limit, collision and timeout
-rules. The proximity penalty applies on valid steps, including success, and is
-skipped for all failure codes including timeout. This is reaching with a distant
-sphere, not trained obstacle avoidance.
+SAC calls the organized shared low-level callbacks with its explicit historical
+interface settings. Its adapter multiplies normalized actions by 0.01 rad, encodes
+the selected raw-14/normalized-14/normalized-21 observation representation, and adds
+the joint-limit term once. It omits the shared builder's `normalizedInterface=true`
+flag, preventing duplicate scaling, encoding and joint shaping. Obstacle shaping is
+applied once in the core when enabled. Success, invalid-action, joint-limit,
+collision and timeout rules remain as specified by the selected parameters;
+proximity terms are skipped for failure codes, including timeout. Early reaching
+profiles use a distant sphere; later avoidance curricula use active physical
+obstacles and the distributions described in their sections.
 
 ## Configure and evaluate
 
 ```matlab
-addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
+addpath('Scripts/SAC');
 r = SAC_Experiment();  % mode="evaluate", no files saved and no training
 r = SAC_Experiment(struct('curriculum',5,'goalX',[0.03 0.04], ...
     'goalY',[-0.0125 0.005],'goalZ',0, ...
@@ -687,7 +729,7 @@ Each result contains offsets, success flags, final errors, failure codes and ste
 This reconstruction matches the recorded success count but does not recover the
 missing historical evaluator source or independently identify the old result row.
 
-## Explicit training (not executed during refactoring)
+## Explicit training (historical C05 example)
 
 ```matlab
 r = SAC_Experiment(struct('mode',"train",'curriculum',5, ...
@@ -703,16 +745,27 @@ target smoothing=0.001 and target update frequency=1.
 Reward weights are progress=20, step=0.01, success=10, failure=10,
 joint-limit margin=0.20 rad and weight=0.02. These are not curriculum knobs.
 
-For fresh-agent experiments, set `startCheckpoint` to the empty string. Fresh
-agents use the same documented options and two 128-unit hidden layers. Evaluation
-of a fresh agent remains non-training. Training a loaded agent requires the local
-baseline to pass unless `requireBaselineSuccess=false` is deliberately supplied.
+For a fresh C05 experiment, set `startCheckpoint` to the empty string. The
+initialization code requests `NumHiddenUnit=128`, `UseRNN=false` and
+`Normalization="none"`; it delegates network construction to the toolbox. Other
+curricula have their own initialization/continuation restrictions and options,
+described above. Evaluation of a fresh agent remains non-training. In this C05
+workflow, training a loaded agent requires the local baseline to pass unless
+`requireBaselineSuccess=false` is deliberately supplied.
 
-New curricula change configuration, not scripts. The default C05 Y range
-[-0.0125,0.005] is a proposed continuation distribution. K's exact original
-training ranges/RNG were not saved; C04 is the new official baseline identifier.
+The earlier proposed C05 continuation used Y=[-0.0125,0.005] m, retained in the
+explicit evaluation example above. The current configuration block defaults to
+X=[0.03,0.10], Y=[-0.05,0.005], Z=0 m offsets, with curriculum 5 and evaluation
+mode. Do not confuse the historical proposal with those current defaults. Later
+curricula also contain fixed protocol branches rather than being unrestricted
+configuration changes. K's exact original training ranges/RNG were not saved;
+C04 is its standardized baseline identifier.
 
 ## Output and checkpoint policy
+
+The filenames below are common conventions. The local-success selection rule at
+the end of this section describes the historical C04/C05 reaching workflow;
+C13–C16 use the separate eligibility and selection rules specified in their sections.
 
 Evaluation returns results in memory only. Training atomically reserves the first
 unused `Training_Results/SAC/Cxx/Run_NNN` directory; existing directories are never
@@ -727,8 +780,9 @@ reused. It writes:
 - `best.mat`: selected agent, score and selected source snapshot.
 - `results.mat`: baseline, final local evaluation and selection metadata.
 
-Every checkpoint uses variable `agent`. Replay, optimizer, target and SAC policy
-state saving are enabled. Best selection uses original local success rate; ties
+Agent checkpoints use variable `agent`. Replay, optimizer, target and SAC policy
+state saving are enabled. In the historical C04/C05 workflow, best selection uses
+original local success rate; ties
 retain the earliest snapshot, including the starting agent. Thus an already
 14/14 baseline may remain selected even when a later policy improves elsewhere.
 Use the final and periodic snapshots to investigate curriculum progress; selection
@@ -762,7 +816,8 @@ report = runSACVerification();
 ```
 
 The runner also executes six existing suites: FK, action update, collision,
-step/reset (22 cases), goal sampling and actual randomized environment integration.
+step/reset (the historical 22-case suite), goal sampling and actual randomized
+environment integration. The current scripts have since evolved.
 The SAC suite covers physical mapping, reward shaping, failure/termination cases,
 fixed/random resets, default and fresh evaluation, local success and migration
 comparisons. Historical comparisons run when the original local artifact exists;
@@ -774,9 +829,13 @@ Task success remains 0.02 m, with identical success, failure codes and step coun
 Tests report whether historical checkpoint comparison occurred. A source-only
 checkout must obtain the official checkpoint before policy regression testing.
 
-Training execution, interrupted-run recovery and live periodic checkpoint saving
-have not been exercised: no RL training was authorized. Offline inspector and long
-reset-reliability diagnostic tools remain available but are not part of this suite.
+The 2026-11-23 verification did not exercise training, interrupted-run recovery or
+live periodic checkpoint saving. This is a dated limitation of that verification,
+not a statement that no subsequent training occurred. The later supplied handover
+checks verify the shared environment and selective C16 final-agent use; they do not
+establish full-session restoration or uninterrupted continuation. The offline
+inspector and reset-reliability diagnostic remain separate tools; the supplied
+20-reset reliability result is documented in the current validation record.
 
 ## Git and historical files
 
@@ -803,9 +862,11 @@ Controller/tracker snapshots are structs, while saved `trainingOptions` captures
 historical controller/tracker objects through `StopTrainingValue`. Rebuild controls
 and environment callbacks using the current source; do not assume loading those old
 session callbacks is necessary for agent continuation. No historical compatibility
-file is retained without evidence of an agent-loading dependency. Agent-only MATLAB
-loading remains unverified; the exact C16 Run_001 files requiring verification are
-listed in [environment design](Environment-Design.md#c16-compatibility-evidence-and-pending-verification).
+file is retained without evidence of an agent-loading dependency. Selective C16
+Run_001 `final.mat` agent loading, replay capacity/count, normalized action generation
+and a single general-environment step were reported as successful. That result does
+not cover optimizer equivalence or other checkpoints. See the
+[loading evidence and remaining checks](Environment-Design.md#c16-agent-compatibility-and-remaining-checks).
 
 The existing curriculum-16 invocation still starts from the prescribed C15 checkpoint;
 it does not implement arbitrary resumption from a C16 checkpoint. That protocol was
@@ -824,11 +885,7 @@ root, including the expert branch and all C14/C15/C16 continuation branches. Sou
 hashing recursively includes every `.m` file under `Scripts` as well as both package
 trees. These are path changes only; numerical and training implementations are unchanged.
 
-For C16, selective loading of `agent` from `best.mat`, `final.mat` and the latest
-checkpoint still needs MATLAB verification with `Scripts/SAC` on the path. Existing
-file-local function names are retained, but saved handles may encode old source paths.
-Rebuild the environment and session callbacks from current source; full restoration
-of historical `trainingOptions`, training statistics or checkpoint `info` is a separate
-check. No checkpoint, agent or saved callback was rewritten, and no compatibility
-wrapper was introduced. See the environment design notes for the specific Run_001
-files and the existing fixed C15-to-C16 continuation restriction.
+Add `Scripts/SAC` before selective loading or callback reconstruction. File-local
+names are retained, but historical handles may encode old source paths; rebuild
+session callbacks from current source. The C16 verification scope and remaining
+checks are listed in the preceding section and the linked environment design notes.

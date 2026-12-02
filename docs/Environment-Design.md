@@ -37,7 +37,13 @@ IK/RRT run only during scenario generation and feasibility verification.
 
 ## Observation and action contract
 
-Both modes expose a finite 21-by-1 observation:
+Both modes expose a finite 21-by-1 observation. For joint j, normalization maps
+its physical interval to [-1,1]:
+
+$$
+\hat q_j=2\frac{q_j-q_{j,\min}}{q_{j,\max}-q_{j,\min}}-1.
+$$
+
 
 | Indices | Representation |
 |---|---|
@@ -63,8 +69,14 @@ limits and full-arm self/obstacle collisions are checked before accepting motion
 ## Reward and termination
 
 Let d be target distance, c_b the physical surface clearance for every body/base
-row, and ell_j distance to the nearer physical joint limit in radians. For an
-accepted transition without timeout:
+row, and ell_j distance to the nearer physical joint limit in radians:
+
+$$
+d_t=\|p_g-p_{EE,t}\|_2,\qquad
+\ell_{j,t}=\min(q_{j,t}-q_{j,\min},q_{j,\max}-q_{j,t}).
+$$
+
+For an accepted transition without timeout:
 
 ```
 reward = 20*(dOld-dNew) - 0.01 + 10*success
@@ -72,8 +84,19 @@ reward = 20*(dOld-dNew) - 0.01 + 10*success
        - 0.02*sum_j(max(0, 1 - ell_j/0.20)^2)
 ```
 
-The obstacle sum includes all body/base rows, not seven grouped minima. Positive
-infinity contributes zero. No additional reward terms are applied.
+| Parameter | Value |
+|---|---:|
+| Progress weight | 20 |
+| Step cost | 0.01 |
+| Success bonus / failure penalty | 10 / 10 |
+| Joint-limit weight / margin | 0.02 / 0.20 rad |
+| Obstacle weight / safety distance | 0.10 / 0.05 m |
+
+The obstacle sum includes all body/base rows, not seven grouped minima. Each
+clearance term is zero outside the 0.05 m safety margin and decreases linearly
+inside it; positive infinity contributes zero. Joint shaping is quadratic inside
+its 0.20 rad margin and zero outside it. Neither proximity term replaces hard
+collision/limit rejection. No additional reward terms are applied.
 
 | Condition | Code | Reward/state behavior |
 |---|---:|---|
@@ -145,12 +168,99 @@ The integration test covers normalized specs/scaling, coefficients, independent
 physical/cache checks, grouped features, rejection, success/timeout precedence and
 legacy parity. Scenario diagnostics retain endpoint, workspace, radius, IK/RRT,
 rejection-accounting and replay checks. Reliability reports reset exhaustion as a
-failure, not a passed reset. These updated tests have not been executed during the
-source changes; historical validation does not establish their current pass status.
+failure, not a passed reset. The maintainer's confirmed post-reorganization,
+pre-merge results are recorded below. No regression suite was rerun during this
+documentation revision or independently after merging into `main`.
 
 `Scripts/Visualization/pandaEpisodeViewer.m` displays 19 physical state values; its help provides
 a packing example. It is independent of observation size and supplies no actions.
 `testObstacleSamplingVisualization.m` drives the separate offline sampling inspector.
+
+## Confirmed runtime validation
+
+The maintainer supplied these results from runtime checks after repository
+reorganization and before merging into `main`. This record is reported evidence,
+not a new execution during documentation editing; no independent post-merge rerun
+is claimed. The commands in the preceding section use the reported test settings.
+
+### Basic environment and step regression
+
+| Check | Reported result |
+|---|---|
+| Environment creation | PASS |
+| Observation / action dimensions | 21-by-1 / 7-by-1 |
+| Normalized action bounds | [-1,1] |
+| Finite observations and reward | PASS |
+| Basic smoke-check seed | 2026 |
+| Seeded zero-action reward | -0.036625 |
+| `tests/testStepFunction.m` | PASS; batch randomized-reset fixture: 30 episodes |
+
+The zero-action reward is a reported seeded sample, not a universal expected value:
+zero motion still incurs step and proximity terms. Constructor/reset random draws
+and scenario geometry affect the result.
+
+The step regression retained its explicit legacy low-level fixtures. It verified
+valid and zero-action transitions, joint-limit rejection, obstacle/self-collision
+rejection, success, timeout, valid resets, seeded reproducibility, workspace
+constraints, randomized starts/targets/spheres and diagnostics. Its diagnostic
+fixtures do not redefine the shared environment's default settings.
+
+### Training-environment regression
+
+`tests/testTrainingEnvironment.m`: **PASS**, with `nResets=5`, `seed=314159`.
+Coverage included observation/action scaling, reward calculations, physical
+clearances and cache consistency, rejected transitions, terminal-condition
+precedence, legacy interface parity, diagnostic/training integration, state handoff
+and seeded replay.
+
+### Raw scenario diagnostics
+
+`tests/testEnvironment.m`: **assertions PASS**, with `nEpisodes=3`, `seed=314159`,
+`obstacleSamplingMode="mixed"`, `doVisualize=false`.
+
+One of three individual scenario attempts was accepted; two were correctly rejected
+during obstacle generation. FK, workspace, obstacle radii, endpoint collision safety,
+route constraints, rejection accounting and reproducibility assertions passed.
+**This is 1/3 accepted raw scenarios, not three successful resets.** It is distinct
+from the complete-scenario retry-wrapper experiment below.
+
+### Complete-scenario reset reliability
+
+`tests/testResetReliability.m`: **PASS**, with `nResets=20`,
+`maxScenarioAttempts=10`, `seed=314159`, `obstacleSamplingMode="mixed"`.
+
+| Measurement | Reported result |
+|---|---:|
+| Successful requested resets | 20/20 |
+| Exhausted requested resets | 0 |
+| Mean complete attempts per requested reset | 1.35 |
+| Maximum complete attempts | 3 |
+| Mean reset time | 1.7112 s |
+| Maximum reset time | 4.4007 s |
+| EE-tube requested resets | 14/14 successful |
+| Arm-sweep requested resets | 6/6 successful |
+| Rejected complete-scenario attempts recovered by retries | 7 |
+
+These measurements describe this sample, not guaranteed reliability for all seeds,
+configurations or machines. Timings are observations, not performance bounds. A
+failed raw attempt recovered by retries is different from exhausting an entire
+requested reset.
+
+### C16 agent check
+
+Selective loading of `agent` from
+`Training_Results/SAC/C16/Run_001/final.mat` was **verified**:
+
+- Native `rlSACAgent` loaded successfully.
+- Observation/action dimensions were 21-by-1 and 7-by-1.
+- Replay capacity and retained experience count were both 100,000.
+- The policy generated a valid normalized action.
+- A single step in the reorganized general-purpose environment succeeded.
+
+This establishes selective loading and a limited interface interaction. It does
+**not** verify full historical training-session restoration, optimizer-state
+equivalence, uninterrupted C16 training continuation, C16 benchmark performance
+equivalence, or any other saved checkpoint. See the loading notes below.
 
 ## Package layout and C16 loading
 
@@ -180,45 +290,39 @@ points are retained. Active scripts, callbacks, diagnostics and tests call the a
 implementations. Initialization and SAC experiment invocation remain unchanged.
 The standard environment has no SAC calls or saved-artifact requirements.
 
-### C16 compatibility evidence and pending verification
+### C16 agent compatibility and remaining checks
 
-Source inspection distinguishes the trained agent from the saved training session:
+The [confirmed runtime record](#c16-agent-check) establishes selective loading and
+one shared-environment step for **C16 Run_001 `final.mat` only**. Earlier blanket
+statements that all agent loading was unverified are obsolete. This result does
+not establish preservation/equality of every serialized learning-state component.
 
-- The agent is a native `rl.agent.rlSACAgent`. C16 source does not explicitly attach
-  a repository controller, tracker or environment to it. Actor/critic networks,
-  optimizer state, policy state, entropy and replay remain unchanged.
-- `trainingOutcomes` and `guardState` are produced by `snapshot()` as structs. Those
-  fields do not require deserializing the original controller/tracker class.
-- C16 `config.mat` separately saves `trainingOptions`. Its `StopTrainingValue`
-  anonymous callback captures a live `environment.C16TrainingControl`, which owns
-  an `environment.PathGuidedTrainingTracker` in the historical source. Restoring
-  that callback's captured objects uses historical class names. Rebuild session
-  controls/options from the current source rather than loading those old callbacks.
-- `SAC_Environment` and `SAC_Experiment` now live in `Scripts/SAC`. Their public
-  names and file-local callback names/signatures are unchanged. Add `Scripts/SAC`
-  before selective agent loading or rebuilding callbacks. Saved absolute file paths
-  and anonymous/local handles may still point to the former `Scripts` locations;
-  their restoration requires MATLAB verification. No old-path wrappers are kept.
-- Saved `cfg.c16Continuation.ResetFunction` may contain the old name as text. The
-  active runner constructs the reset callback directly; it does not resolve that
-  metadata string with `feval` or `str2func`.
+Source inspection explains the distinction between the agent and training session:
 
-No compatibility exception is justified for agent-only loading by this source
-analysis. This is not proof of the toolbox serializer's actual object graph. MAT
-headers confirm v7.3 files exist, but MATLAB deserialization was not executed.
-Verify these specific files in a fresh MATLAB session with the cleaned repository:
+- `trainingOutcomes` and `guardState` are saved as struct snapshots.
+- Historical C16 `config.mat` separately saves `trainingOptions`. Its
+  `StopTrainingValue` callback captures the original controller/tracker objects
+  under their old class names. Rebuild session controls/options from current source
+  rather than assuming those historical callbacks can be restored.
+- The public functions and file-local callback names are preserved in
+  `Scripts/SAC/SAC_Environment.m` and `Scripts/SAC/SAC_Experiment.m`. Saved handles
+  may still contain old source paths; selective agent loading does not validate
+  every saved anonymous or file-local handle.
+- A historical `cfg.c16Continuation.ResetFunction` string is provenance metadata;
+  the active runner constructs its reset callback directly, without `feval` or
+  `str2func` on that string.
 
-| Existing C16 Run_001 file | Required runtime verification |
+| Artifact / behavior | Current evidence boundary |
 |---|---|
-| `best.mat` and `final.mat` | Selectively load `agent`; check native class, 21/7 specs, normalized action bounds, retained optimizer/target/policy/replay state, and policy execution in a rebuilt matching C16 environment |
-| `checkpoints/Evaluation_000007.mat` | Same checks for the latest numbered checkpoint; avoid unrelated saved `info` when testing agent-only loading |
-| `config.mat` | Selectively load `cfg`, `envCfg`, `pathBanks`, `reachingBank`; verify matching environment reconstruction without loading `trainingOptions` |
-| `final.mat` / `trainingStatistics` and checkpoint `info` | Full-session loading may contain toolbox-owned callback graphs; assess separately if needed, rather than assuming it is required to load the agent |
+| C16 Run_001 `final.mat`, selective `agent` load | Verified for native agent type, 21/7 interface, replay capacity/count, normalized action and one general-environment step |
+| Optimizer, target-network and policy-state equivalence | Not established by the reported check |
+| `best.mat`, numbered checkpoints and other agents | Not covered by this reported compatibility check |
+| Saved `trainingOptions`, `trainingStatistics` and checkpoint `info` | Full-session/callback restoration remains unverified |
+| Uninterrupted continuation / C16 benchmark equivalence | Remain unverified |
 
-The toolbox-owned serialized agent graph, native training statistics and partial-load
-behavior require MATLAB verification. No old file is retained merely for a possible
-reference. If actual agent-only loading reveals a historical dependency, identify it
-before deciding on a targeted remedy. Results/checkpoints must remain unmodified.
+No historical wrappers or compatibility subclasses are retained. Keep results and
+checkpoints unchanged; use matching historical source from Git if restoration of
+an old training session requires it.
 
 The existing C16 entry point is a fixed C15-to-C16 experiment: it loads C15 Run_001
 `final.mat` and rejects a different starting checkpoint. It is not an arbitrary
@@ -242,21 +346,30 @@ trainingEnvironmentTestOptions = struct('nResets',5,'seed',314159);
 run('tests/testTrainingEnvironment.m');
 ```
 
-For the separate agent-loading check (no training):
+To reproduce the reported selective final-agent interface check manually (no training):
 
 ```matlab
 c16Run = fullfile(pwd,'Training_Results','SAC','C16','Run_001');
-saved = load(fullfile(c16Run,'best.mat'),'agent');
+addpath(pwd,fullfile(pwd,'Scripts'),fullfile(pwd,'Scripts','SAC'));
+saved = load(fullfile(c16Run,'final.mat'),'agent');
 class(saved.agent)
 getObservationInfo(saved.agent)
 getActionInfo(saved.agent)
-metadata = load(fullfile(c16Run,'config.mat'),'cfg','envCfg','pathBanks','reachingBank');
-[base,obsInfo,actInfo] = SAC_Environment("template",metadata.envCfg);
+saved.agent.ExperienceBuffer.MaxLength
+saved.agent.ExperienceBuffer.Length
+environmentMode = "training";
+rng(2026,'twister');
+run('Scripts/create_rl_environment.m');
+obs = reset(env);
+policy = getGreedyPolicy(saved.agent);
+action = getAction(policy,{obs});
+[nextObs,reward,isDone] = step(env,action{1});
 ```
 
-Repeat the selective agent load for `final.mat` and `checkpoints/Evaluation_000007.mat`.
-These commands and the updated package layout have not been runtime-verified during
-cleanup. No MATLAB, tests, simulations or training were executed.
+This command sequence is a source-reviewed way to repeat the same category of
+interface check; the exact original policy mode/action was not supplied. Other
+checkpoint loads and performance benchmarks are separate checks. No MATLAB, tests,
+simulations or training were executed during this documentation revision.
 
 ### Ordinary script subfolders
 
@@ -268,7 +381,6 @@ ordinary MATLAB path folders. Relocated SAC/diagnostic root discovery uses three
 The SAC verification runner and direct SAC tests add `Scripts/SAC`; the C10 playback
 script also adds `Scripts/Visualization`. The general environment adds no SAC path.
 
-The two SAC autosaves were older, superseded implementations (including C10 selection
-and C11 benchmark defaults now preserved in current functions). The collision-test
-autosave had no unique executable lines. All three redundant autosaves were removed.
-No unsaved functionality was imported, and no training artifacts were changed.
+The redundant SAC autosaves contained older C10/C11 implementations; their useful
+behavior remains in current source/history. The collision-test autosave had no unique
+executable lines. Those autosaves were removed without changing training artifacts.
