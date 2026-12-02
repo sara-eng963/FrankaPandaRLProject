@@ -1,6 +1,6 @@
-function [InitialObs, LoggedSignals, retryDiagnostics] = resetEpisodeWithRetries(initialState)
+function [InitialObs, LoggedSignals, retryDiagnostics, verifiedTrajectory] = resetEpisodeWithRetries(initialState)
 %RESETEPISODEWITHRETRIES Bounded complete-scenario retries, explicitly opt-in.
-% Requires randomized start, IK target, obstacle and radius configuration.
+% Requires randomized start (or explicit fixedStart), IK target and obstacle settings.
 % p.maxScenarioAttempts defaults to 5 (an experimental limit, not an optimum).
 % Mixed sampling chooses once per requested episode, before any start draw.
 % Each call to the raw generator receives the same original state template;
@@ -12,14 +12,21 @@ function [InitialObs, LoggedSignals, retryDiagnostics] = resetEpisodeWithRetries
 % are retained only when p.recordScenarioDiagnostics is explicitly true.
 % Exhaustion always throws environment:resetEpisodeWithRetries:Exhausted.
 % Its causes identify each failed attempt by selected method and failure stage.
+% Optional fourth output returns the accepted RRT subdivisions separately from
+% LoggedSignals. Existing callers do not allocate or receive trajectory data.
+    captureTrajectory = nargout >= 4;
+    verifiedTrajectory = [];
     p = initialState.params;
     maximum = 5;
     if isfield(p,'maxScenarioAttempts'), maximum=p.maxScenarioAttempts; end
     validateattributes(maximum,{'double'},{'scalar','real','finite','integer','positive'});
-    assert(all(isfield(p,{'startJointRanges','ikSolver', ...
-        'obstacleFractionRange','obstacleRadiusRange'})), ...
+    fixedStart = isfield(p,'fixedStart') && isequal(p.fixedStart,true);
+    assert((isfield(p,'startJointRanges') || fixedStart) && ...
+        all(isfield(p,{'ikSolver','obstacleFractionRange','obstacleRadiusRange'})), ...
         'environment:resetEpisodeWithRetries:Configuration', ...
-        'Complete-scenario retries require randomized start, IK target, obstacle and radius parameters.');
+        'Complete-scenario retries require start, IK target, obstacle and radius parameters.');
+    assert(~fixedStart || ~isfield(p,'startJointRanges'), ...
+        'Fixed-start scenarios must omit startJointRanges.');
     detailed = isfield(p,'recordScenarioDiagnostics') && ...
         isequal(p.recordScenarioDiagnostics,true);
     recordTiming = detailed || nargout>=3;
@@ -47,7 +54,12 @@ function [InitialObs, LoggedSignals, retryDiagnostics] = resetEpisodeWithRetries
     if detailed, retryDiagnostics.attemptDiagnostics=cell(maximum,1); end
     for attempt = 1:maximum
         % Never pass the previous attempt's partially generated state back in.
-        [InitialObs, LoggedSignals, status] = environment.resetFunction(template);
+        if captureTrajectory
+            [InitialObs, LoggedSignals, status, verifiedTrajectory] = ...
+                environment.resetFunction(template);
+        else
+            [InitialObs, LoggedSignals, status] = environment.resetFunction(template);
+        end
         assert(status.obstacleSamplingMode=="" || status.obstacleSamplingMode==selectedMode, ...
             'environment:resetEpisodeWithRetries:InvalidStatus', ...
             'Raw reset changed the selected obstacle sampling method.');

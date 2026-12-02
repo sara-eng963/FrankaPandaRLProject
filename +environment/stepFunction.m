@@ -50,10 +50,23 @@ function [NextObs, Reward, IsDone, LoggedSignals] = ...
 
     %% 3. Check Collisions
 
+    obstacleRewardEnabled = isfield(w,'obstacleWeight') && w.obstacleWeight > 0;
+    linkObservations = isfield(p,'linkClearanceObservations') && p.linkClearanceObservations;
+    if linkObservations
+        assert(obstacleRewardEnabled && isfield(LoggedSignals,'obstacleClearances'), ...
+            'SAC:ClearanceObservation','Link observations require C13 reward distances and an initialized cache.');
+    end
     if failureCode == 0
-        if collision.checkRobotCollision( ...
+        if obstacleRewardEnabled
+            [isColliding,clearances] = collision.checkRobotCollision( ...
                 LoggedSignals.robot, qCandidate, ...
-                LoggedSignals.obstacle, p.skipPairs)
+                LoggedSignals.obstacle, p.skipPairs);
+        else
+            isColliding = collision.checkRobotCollision( ...
+                LoggedSignals.robot, qCandidate, ...
+                LoggedSignals.obstacle, p.skipPairs);
+        end
+        if isColliding
             failureCode = 3;
         end
     end
@@ -75,6 +88,12 @@ function [NextObs, Reward, IsDone, LoggedSignals] = ...
 
         LoggedSignals.q = qCandidate;
         LoggedSignals.pEE = newPosition;
+        if linkObservations
+            % Reuse the SAME exhaustive distances used by collision/reward.
+            % This assignment occurs only after acceptance. Every rejection
+            % leaves the cache attached to the retained robot configuration.
+            LoggedSignals.obstacleClearances = clearances;
+        end
 
         success = dNew <= p.positionTolerance;
         timeout = LoggedSignals.stepCount >= p.maxSteps;
@@ -86,6 +105,16 @@ function [NextObs, Reward, IsDone, LoggedSignals] = ...
         elseif timeout
             Reward = Reward - w.failure;
             failureCode = 4;
+        end
+
+        if obstacleRewardEnabled && failureCode == 0
+            % Shen et al., Entropy 2022, Eq. (8), doi:10.3390/e24020279.
+            % Sum all body-to-obstacle terms; Inf entries contribute zero.
+            % Success remains eligible; terminal failure rewards stay intact.
+            assert(~any(isnan(clearances)), ...
+                'Cannot compute obstacle reward from NaN collision distances.');
+            Reward = Reward + w.obstacleWeight * ...
+                sum(min(clearances / w.obstacleSafetyDistance - 1, 0));
         end
 
         IsDone = success || timeout;

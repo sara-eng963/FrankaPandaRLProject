@@ -1,4 +1,4 @@
-function [InitialObs, LoggedSignals, status] = resetFunction(initialState)
+function [InitialObs, LoggedSignals, status, verifiedTrajectory] = resetFunction(initialState)
 %RESETFUNCTION Initialize a Panda obstacle-avoidance RL episode.
 % Samples optional start, target and sphere configurations. The Cartesian
 % workspace constrains episode starts and targets, not intermediate motion.
@@ -7,10 +7,15 @@ function [InitialObs, LoggedSignals, status] = resetFunction(initialState)
 % Optional third output reports expected bounded sampling exhaustion without
 % throwing or enabling detailed diagnostics. Unexpected errors still propagate.
 % Existing one/two-output callers retain their original failure behavior.
+% Optional fourth output exposes only the accepted scenario's verified RRT
+% subdivisions. It is never stored in LoggedSignals or in the RL observation.
+% It is empty when RRT validation is disabled or bounded sampling fails.
 
     LoggedSignals = initialState;
     p = LoggedSignals.params;
     q = LoggedSignals.q;
+    captureTrajectory = nargout >= 4;
+    verifiedTrajectory = [];
     recordStatus = nargout >= 3;
     if recordStatus
         status = struct('success',false,'failureStage',"", ...
@@ -319,11 +324,15 @@ if isfield(p, "obstacleRadiusRange")
            isequal(size(radiusRange), [1, 2]) && ...
            all(isfinite(radiusRange)) && ...
            radiusRange(1) > 0 && ...
-           radiusRange(1) < radiusRange(2), ...
+           radiusRange(1) <= radiusRange(2), ...
            "Invalid obstacle radius range.");
 
-    obstacleRadius = radiusRange(1) + ...
-        rand * (radiusRange(2) - radiusRange(1));
+    if radiusRange(1) == radiusRange(2)
+        obstacleRadius = radiusRange(1);
+    else
+        obstacleRadius = radiusRange(1) + ...
+            rand * (radiusRange(2) - radiusRange(1));
+    end
 end
 if recordDiagnostics
     diag.obstacleRadius = obstacleRadius;
@@ -579,20 +588,29 @@ if useRRT
     if recordDiagnostics
         diag.rrtAttempts = diag.rrtAttempts+1;
         rrtTimer = tic;
+    end
+    if captureTrajectory
+        [feasible, routeSteps, rrtStats, candidateTrajectory] = ...
+            environment.checkScenarioFeasibility( ...
+                LoggedSignals.robot, q, LoggedSignals.sampledGoalQ, ...
+                candidate, p.skipPairs, p.maxIncrement, p.maxSteps, p.rrt);
+    elseif recordDiagnostics
         [feasible, routeSteps, rrtStats] = ...
             environment.checkScenarioFeasibility( ...
                 LoggedSignals.robot, q, LoggedSignals.sampledGoalQ, ...
                 candidate, p.skipPairs, p.maxIncrement, p.maxSteps, p.rrt);
-        diag.rrtSeconds = diag.rrtSeconds+toc(rrtTimer);
-        diag.rrtSetupSeconds = diag.rrtSetupSeconds+rrtStats.setupSeconds;
-        diag.rrtPlanSeconds = diag.rrtPlanSeconds+rrtStats.planningSeconds;
-        diag.rrtVerifySeconds = diag.rrtVerifySeconds+rrtStats.verificationSeconds;
-        diag.rrtCollisionChecks = diag.rrtCollisionChecks+rrtStats.collisionChecks;
     else
         [feasible, routeSteps] = ...
             environment.checkScenarioFeasibility( ...
                 LoggedSignals.robot, q, LoggedSignals.sampledGoalQ, ...
                 candidate, p.skipPairs, p.maxIncrement, p.maxSteps, p.rrt);
+    end
+    if recordDiagnostics
+        diag.rrtSeconds = diag.rrtSeconds+toc(rrtTimer);
+        diag.rrtSetupSeconds = diag.rrtSetupSeconds+rrtStats.setupSeconds;
+        diag.rrtPlanSeconds = diag.rrtPlanSeconds+rrtStats.planningSeconds;
+        diag.rrtVerifySeconds = diag.rrtVerifySeconds+rrtStats.verificationSeconds;
+        diag.rrtCollisionChecks = diag.rrtCollisionChecks+rrtStats.collisionChecks;
     end
 
     if ~feasible
@@ -606,6 +624,7 @@ if useRRT
     % Diagnostic information only.
     % The RL observation does not contain the planned path.
     LoggedSignals.rrtRouteSteps = routeSteps;
+    if captureTrajectory, verifiedTrajectory = candidateTrajectory; end
 end
 
 %% Accept Validated Scenario
@@ -650,6 +669,15 @@ break;
     %% 4. Episode State and Observation
     LoggedSignals.stepCount = 0;
     LoggedSignals.failureCode = 0;
+
+    if isfield(p,'linkClearanceObservations') && p.linkClearanceObservations
+        % Reset may have changed q or the physical sphere. Initialize a fresh
+        % cache for the final accepted state, including numerical replay resets.
+        [~,LoggedSignals.obstacleClearances] = collision.checkRobotCollision( ...
+            LoggedSignals.robot,LoggedSignals.q,LoggedSignals.obstacle,p.skipPairs);
+        assert(all(~isnan(LoggedSignals.obstacleClearances)), ...
+            'SAC:ClearanceObservation','Accepted reset pose has invalid obstacle distances.');
+    end
 
     obstaclePosition = LoggedSignals.obstacle.Pose(1:3,4);
     InitialObs = [

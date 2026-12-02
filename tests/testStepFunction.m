@@ -815,3 +815,57 @@ end
 assert(caughtExhaustion, ...
     "Ordinary RL reset must still throw on obstacle exhaustion.");
 disp("PASS: Failed reset diagnostics retained without changing RL errors.");
+
+%% Test 23: Self-Collision Termination
+
+selfState = state;
+
+% Keep the external obstacle far away
+selfState.obstacle = collisionSphere(0.05);
+selfState.obstacle.Pose = trvec2tform([3 3 3]);
+
+% Find a self-colliding configuration
+previousRng = rng;
+rng(42, "twister");
+
+found = false;
+
+for k = 1:1000
+
+    q = state.q;
+
+    q(1:7) = jointLimits(:,1).' + ...
+        rand(1,7) .* diff(jointLimits,1,2).';
+
+    if checkCollision(robot, q, ...
+            "SkippedSelfCollisions", skipPairs)
+
+        found = true;
+        break;
+    end
+end
+
+rng(previousRng);
+assert(found, "No self-colliding configuration found.");
+
+% Configure the diagnostic state
+selfState.q = q;
+
+T = kinematics.forwardKinematics(robot, q, eeFrame);
+selfState.pEE = T(1:3,4);
+
+% Execute the step function
+[~, reward, done, next] = ...
+    environment.stepFunction(zeros(7,1), selfState);
+
+% Validate termination behavior
+assert(done);
+assert(next.failureCode == 3);
+assert(reward == -selfState.params.reward.failure);
+assert(isequal(next.q, selfState.q));
+
+fprintf("Reward: %.2f\n", reward);
+fprintf("IsDone: %d\n", done);
+fprintf("Failure code: %d\n", next.failureCode);
+
+disp("PASS: Self-collision terminates episode.");
