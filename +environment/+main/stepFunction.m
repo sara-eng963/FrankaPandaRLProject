@@ -3,11 +3,13 @@ function [NextObs, Reward, IsDone, LoggedSignals] = ...
 %STEPFUNCTION Execute one kinematic RL environment step.
 %
 % Inputs:
-%   Action        - 7x1 joint increments [rad]
+%   Action        - 7x1 normalized actions when params.normalizedInterface=true;
+%                   otherwise physical joint increments [rad] (legacy).
 %   LoggedSignals - Robot state and simulation parameters
 %
 % Outputs:
-%   NextObs       - 14x1 observation vector
+%   NextObs       - 21x1 normalized observations for normalizedInterface;
+%                   otherwise the unchanged raw 14x1 vector.
 %   Reward        - Scalar reward
 %   IsDone        - Episode termination flag
 %   LoggedSignals - Updated environment state
@@ -17,6 +19,11 @@ function [NextObs, Reward, IsDone, LoggedSignals] = ...
 
     p = LoggedSignals.params;
     w = p.reward;
+    % Do not infer ownership from normalizeObservations/linkClearanceObservations:
+    % historical SAC adapters set those fields but perform their own encoding,
+    % action scaling and joint-limit penalty outside this physical core.
+    normalizedInterface = isfield(p,'normalizedInterface') && ...
+        isequal(p.normalizedInterface,true);
     action = Action(:).';
 
     assert(numel(action) == 7, ...
@@ -28,6 +35,13 @@ function [NextObs, Reward, IsDone, LoggedSignals] = ...
 
     failureCode = 0;
 
+    if normalizedInterface
+        if any(~isfinite(action)) || any(abs(action)>1)
+            failureCode = 1;
+        else
+            action = action .* p.maxIncrement(:).';
+        end
+    end
     if any(~isfinite(action)) || ...
        any(abs(action) > p.maxIncrement(:).')
         failureCode = 1;
@@ -117,6 +131,16 @@ function [NextObs, Reward, IsDone, LoggedSignals] = ...
                 sum(min(clearances / w.obstacleSafetyDistance - 1, 0));
         end
 
+        if normalizedInterface && failureCode == 0
+            % Same term/order as the validated adapter, including on success.
+            % Timeouts and rejected transitions receive no proximity shaping.
+            q = LoggedSignals.q(1:7).';
+            limits = p.jointLimits;
+            nearest = min(q-limits(:,1),limits(:,2)-q);
+            Reward = Reward - w.jointLimitWeight * ...
+                sum(max(0,1-nearest/w.jointLimitMarginRad).^2);
+        end
+
         IsDone = success || timeout;
     end
 
@@ -132,4 +156,17 @@ function [NextObs, Reward, IsDone, LoggedSignals] = ...
         obstaclePosition;
         LoggedSignals.obstacle.Radius
     ];
+    if normalizedInterface
+        % Keep this transform identical to resetFunction's standard encoding.
+        limits = p.jointLimits;
+        NextObs(1:7) = 2 * (NextObs(1:7)-limits(:,1)) ./ ...
+            (limits(:,2)-limits(:,1)) - 1;
+        NextObs(8:10) = NextObs(8:10) / 0.10;
+        NextObs(11:13) = NextObs(11:13) / 3.0;
+        NextObs(14) = NextObs(14) / 0.10;
+        NextObs(15:21,1) = collision.normalizedPandaLinkClearances( ...
+            LoggedSignals.obstacleClearances,p.linkClearanceMapping);
+        assert(all(isfinite(NextObs)), ...
+            'environment:ObservationFinite','Policy observations must be finite.');
+    end
 end

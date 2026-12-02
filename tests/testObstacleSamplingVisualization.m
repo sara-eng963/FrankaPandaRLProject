@@ -21,7 +21,7 @@ end
 if isfield(viewerOptions,'firstCollisionPair')
     viewerPair = string(viewerOptions.firstCollisionPair);
 end
-[samplingFigure,samplingGeometry] = environment.visualizeObstacleSampling( ...
+[samplingFigure,samplingGeometry] = environment.scenario.visualizeObstacleSampling( ...
     samplingEpisode,FirstCollisionPair=viewerPair, ...
     MaxRejectedCandidates=option(viewerOptions,'maxRejectedCandidates',20), ...
     ShowSegmentAnchors=option(viewerOptions,'showSegmentAnchors',false), ...
@@ -33,7 +33,7 @@ function [episode,pair] = generateOneScenario(projectRoot,options)
     % It performs the existing interface checks, one reset plus seeded replay,
     % and interpolation inspection. No retries or new sampler are introduced.
     % Local scope preserves any caller environmentDiagnosticOptions variable.
-    setupFigures = findall(groot,'Type','figure','Name','Franka Panda - Ready Configuration');
+    setupFigures = findall(groot,'Type','figure','Name','Franka Panda - Robot Setup & FK');
     setupGuard = onCleanup(@() closeSetupFigures(setupFigures));
     environmentDiagnosticOptions = options;
     environmentDiagnosticOptions.nEpisodes = 1;
@@ -52,7 +52,7 @@ end
 function closeSetupFigures(previous)
     % Keep the generated-scenario workflow to one inspector. Preserve any
     % setup figures already open before this driver called the existing test.
-    figures = findall(groot,'Type','figure','Name','Franka Panda - Ready Configuration');
+    figures = findall(groot,'Type','figure','Name','Franka Panda - Robot Setup & FK');
     for h = figures(:).'
         if ~any(h==previous), delete(h); end
     end

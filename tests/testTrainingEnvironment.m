@@ -22,13 +22,14 @@ function checkEnvironments(projectRoot,nResets,seed)
     streamGuard = onCleanup(@() RandStream.setGlobalStream(caller));
     RandStream.setGlobalStream(RandStream('mt19937ar','Seed',0));
     visibility = get(groot,'DefaultFigureVisible');
-    figuresBefore = findall(groot,'Type','figure','Name','Franka Panda - Ready Configuration');
+    figuresBefore = findall(groot,'Type','figure','Name','Franka Panda - Robot Setup & FK');
     figureGuard = onCleanup(@() restoreSetupFigures(visibility,figuresBefore));
     set(groot,'DefaultFigureVisible','off');
     % Resolve the reserved seed through the actual course setup before any
     % randomized training constructor/reset uses the requested test seed.
     run(fullfile(projectRoot,'Scripts','create_rl_environment.m'));
     defaultEnv = env;
+    checkStandardTransitions(initialState);
     assert(environmentMode=="diagnostic" && seed~=cfg.evalSeed, ...
         'Expected the fixed default; do not use the reserved evaluation seed.');
     defaultFixed = reset(defaultEnv);
@@ -37,12 +38,12 @@ function checkEnvironments(projectRoot,nResets,seed)
     run(fullfile(projectRoot,'Scripts','create_rl_environment.m'));
     trainingEnv = env;
     assert(environmentMode=="training" && ~cfg.visualizeRobot);
-    assert(isequal(trainingEnv.StepFcn,@environment.stepFunction));
+    assert(isequal(trainingEnv.StepFcn,@environment.main.stepFunction));
     checkSpecifications(trainingEnv);
     % The environment constructor already validates. Also exercise the public
     % validation entry point explicitly; it may leave Info after a test step.
     validateEnvironment(trainingEnv);
-    observations = zeros(14,nResets);
+    observations = zeros(21,nResets);
     targets = zeros(3,nResets);
     for k = 1:nResets
         obs = reset(trainingEnv);
@@ -57,7 +58,7 @@ function checkEnvironments(projectRoot,nResets,seed)
         assert(isscalar(done) && islogical(done) && ~done);
         assert(stepped.stepCount==1 && stepped.failureCode==0);
         assert(isequal(next,obs) && isequal(stepped.q,state.q));
-        assert(abs(reward+state.params.reward.step)<1e-12);
+        assert(abs(reward-expectedReward(state,stepped))<1e-12);
     end
     assert(any(any(diff(observations(1:7,:),1,2)~=0)), ...
         'Consecutive resets did not vary starting joints.');
@@ -119,10 +120,10 @@ end
 function checkSpecifications(env)
     observation = getObservationInfo(env);
     action = getActionInfo(env);
-    assert(isequal(observation.Dimension,[14 1]));
+    assert(isequal(observation.Dimension,[21 1]));
     assert(isequal(action.Dimension,[7 1]) && ...
-        isequal(action.LowerLimit,-0.01*ones(7,1)) && ...
-        isequal(action.UpperLimit,0.01*ones(7,1)));
+        isequal(action.LowerLimit,-ones(7,1)) && ...
+        isequal(action.UpperLimit,ones(7,1)));
 end
 
 function verifyTrainingReset(obs,s)
@@ -149,14 +150,21 @@ function verifyTrainingReset(obs,s)
 end
 
 function verifyObservation(obs,s)
-    assert(isequal(size(obs),[14 1]) && all(isfinite(obs)));
-    expected = [s.q(1:7).'; s.target-s.pEE; s.obstacle.Pose(1:3,4); s.obstacle.Radius];
-    assert(isequal(obs,expected),'Observation contains an incorrect state component.');
+    assert(isequal(size(obs),[21 1]) && all(isfinite(obs)));
+    p = s.params;
+    physical = collision.physicalBodyObstacleClearances(s.robot,s.q,s.obstacle);
+    assert(~any(isnan(physical)) && isequal(isinf(physical),isinf(s.obstacleClearances)));
+    finite = isfinite(physical);
+    assert(all(abs(physical(finite)-s.obstacleClearances(finite))<1e-7));
+    links = collision.normalizedPandaLinkClearances(physical,p.linkClearanceMapping);
+    expected = [2*(s.q(1:7).'-p.jointLimits(:,1))./diff(p.jointLimits,1,2)-1; ...
+        (s.target-s.pEE)/0.10; s.obstacle.Pose(1:3,4)/3.0; s.obstacle.Radius/0.10; links];
+    assert(max(abs(obs-expected))<1e-7,'Observation contains an incorrect state component.');
 end
 
 function restoreSetupFigures(visibility,previous)
     set(groot,'DefaultFigureVisible',visibility);
-    figures = findall(groot,'Type','figure','Name','Franka Panda - Ready Configuration');
+    figures = findall(groot,'Type','figure','Name','Franka Panda - Robot Setup & FK');
     for h = figures(:).'
         if ~any(h==previous), delete(h); end
     end
@@ -164,4 +172,159 @@ end
 
 function value = option(s,name,default)
     if isfield(s,name), value=s.(name); else, value=default; end
+end
+
+function checkStandardTransitions(base)
+    % Static fixtures isolate mechanics from IK/RRT and leave legacy tests intact.
+    w = base.params.reward;
+    assert(isequal([w.progress w.step w.success w.failure w.jointLimitWeight ...
+        w.jointLimitMarginRad w.obstacleWeight w.obstacleSafetyDistance], ...
+        [20 0.01 10 10 0.02 0.20 0.10 0.05]));
+    assert(base.params.normalizedInterface && base.params.maxIncrement==0.01);
+    [obs,base] = environment.main.resetFunction(base);
+    verifyObservation(obs,base);
+    assert(isequal(obs(15:21),ones(7,1)),'Distant sphere must saturate all clearances.');
+    groups = {{'panda_link1'}; {'panda_link2'}; {'panda_link3'}; ...
+        {'panda_link4'}; {'panda_link5'}; {'panda_link6'}; ...
+        {'panda_link7','panda_link8','panda_hand','panda_leftfinger','panda_rightfinger'}};
+    mapping = base.params.linkClearanceMapping;
+    assert(isequal(mapping.Groups,groups) && mapping.NormalizationDistance==0.20);
+    synthetic = Inf(numel(mapping.DistanceRowNames),1);
+    for group = 1:7
+        synthetic(mapping.Rows{group}) = 0.02*group;
+    end
+    synthetic(mapping.Rows{7}(end)) = 0.01; % Distal group must take minimum.
+    expected = [(0.02:0.02:0.12).'/0.20; 0.01/0.20];
+    actual = collision.normalizedPandaLinkClearances(synthetic,mapping);
+    assert(max(abs(actual-expected))<1e-12);
+    assert(isequal(collision.normalizedPandaLinkClearances(Inf(size(synthetic)),mapping),ones(7,1)));
+    synthetic(mapping.Rows{1}(1)) = NaN;
+    rejected = false;
+    try
+        collision.normalizedPandaLinkClearances(synthetic,mapping);
+    catch cause
+        rejected = strcmp(cause.identifier,'SAC:ClearanceObservation');
+    end
+    assert(rejected,'NaN clearance must never be encoded as safe.');
+
+    action = [1; -0.5; 0; 0; 0; 0; 0];
+    [next,reward,done,moved] = environment.main.stepFunction(action,base);
+    assert(~done && moved.failureCode==0);
+    assert(max(abs(moved.q(1:7).'-base.q(1:7).'-0.01*action))<1e-12);
+    assert(isequal(moved.q(8:9),base.q(8:9)));
+    verifyObservation(next,moved);
+    assert(abs(reward-expectedReward(base,moved))<1e-12);
+
+    % Explicit low-level legacy contract: physical actions, raw observations,
+    % obstacle reward once, and joint shaping left to historical adapters.
+    legacy = base; legacy.params = rmfield(legacy.params,'normalizedInterface');
+    [raw,legacy] = environment.main.resetFunction(legacy);
+    assert(isequal(size(raw),[14 1]) && isequal(raw(1:7),base.q(1:7).'));
+    [raw,legacyReward,legacyDone,legacyNext] = environment.main.stepFunction(0.01*action,legacy);
+    assert(isequal(moved.q,legacyNext.q) && done==legacyDone && numel(raw)==14);
+    assert(abs(reward-(legacyReward-jointPenalty(moved)))<1e-12);
+
+    for invalid = [1.01 -1.01 NaN Inf -Inf]
+        a = zeros(7,1); a(1) = invalid;
+        [retained,r,d,s] = environment.main.stepFunction(a,base);
+        assert(d && s.failureCode==1 && r==-10);
+        assert(isequal(s.q,base.q) && isequal(s.obstacleClearances,base.obstacleClearances));
+        assert(isequal(retained,obs) && s.stepCount==base.stepCount+1);
+    end
+    rejected = false;
+    try
+        environment.main.stepFunction(zeros(6,1),base);
+    catch
+        rejected = true;
+    end
+    assert(rejected,'Incorrect action dimension must assert.');
+
+    near = base;
+    near.params = rmfield(near.params,'workspaceBox'); % Isolate hard joint boundary.
+    near.q(1) = near.params.jointLimits(1,2)-0.005;
+    [nearObs,near] = environment.main.resetFunction(near);
+    [next,r,d,s] = environment.main.stepFunction(zeros(7,1),near);
+    assert(~d && jointPenalty(s)>0 && abs(r-expectedReward(near,s))<1e-12);
+    verifyObservation(next,s);
+    [next,r,d,s] = environment.main.stepFunction([1;zeros(6,1)],near);
+    assert(d && s.failureCode==2 && r==-10 && isequal(next,nearObs));
+    assert(isequal(s.q,near.q) && isequal(s.obstacleClearances,near.obstacleClearances));
+
+    % Same established large-motion collision fixture as testStepFunction.
+    % Its increment override is diagnostic only; standard scaling was checked above.
+    impact = base; impact.params.maxIncrement = deg2rad(45);
+    qImpact = impact.q; qImpact(1) = qImpact(1)+impact.params.maxIncrement;
+    transform = kinematics.forwardKinematics(impact.robot,qImpact,impact.eeFrame);
+    impact.obstacle = collisionSphere(0.025);
+    impact.obstacle.Pose = trvec2tform(transform(1:3,4).');
+    [impactObs,impact] = environment.main.resetFunction(impact);
+    assert(collision.checkRobotCollision(impact.robot,qImpact,impact.obstacle,impact.params.skipPairs));
+    [next,r,d,s] = environment.main.stepFunction([1;zeros(6,1)],impact);
+    assert(d && s.failureCode==3 && r==-10 && isequal(next,impactObs));
+    assert(isequal(s.q,impact.q) && isequal(s.obstacleClearances,impact.obstacleClearances));
+
+    % A safe near-surface sphere exercises nonzero all-body obstacle shaping.
+    active = activeFixture(base);
+    active.obstacleClearances = NaN(size(base.obstacleClearances)); % Stale template cache must be replaced.
+    [activeObs,active] = environment.main.resetFunction(active);
+    verifyObservation(activeObs,active);
+    assert(any(activeObs(15:21)<1) && any(active.obstacleClearances<0.05));
+    [next,r,d,s] = environment.main.stepFunction(zeros(7,1),active);
+    assert(~d && abs(r-expectedReward(active,s))<1e-12);
+    verifyObservation(next,s);
+    legacy = active; legacy.params = rmfield(legacy.params,'normalizedInterface');
+    [raw,legacy] = environment.main.resetFunction(legacy);
+    [~,lr,ld,ls] = environment.main.stepFunction(zeros(7,1),legacy);
+    assert(numel(raw)==14 && ~ld && isequal(ls.q,s.q));
+    assert(abs(r-(lr-jointPenalty(s)))<1e-12);
+
+    success = active; success.target = success.pEE;
+    [~,r,d,s] = environment.main.stepFunction(zeros(7,1),success);
+    assert(d && s.failureCode==0 && abs(r-expectedReward(success,s))<1e-12);
+    timeout = near; timeout.stepCount = timeout.params.maxSteps-1;
+    [~,r,d,s] = environment.main.stepFunction(zeros(7,1),timeout);
+    assert(d && s.failureCode==4 && abs(r+10.01)<1e-12);
+    timeout = active; timeout.stepCount = timeout.params.maxSteps-1;
+    [~,r,d,s] = environment.main.stepFunction(zeros(7,1),timeout);
+    assert(d && s.failureCode==4 && abs(r+10.01)<1e-12);
+    success.stepCount = success.params.maxSteps-1;
+    [next,r,d,s] = environment.main.stepFunction(zeros(7,1),success);
+    assert(d && s.failureCode==0 && abs(r-expectedReward(success,s))<1e-12);
+    verifyObservation(next,s);
+    fprintf('PASS: standard scaling, reward, clearances/cache, rejections, terminal precedence and legacy parity.\n');
+end
+
+function reward = expectedReward(before,after)
+    % Explicit coefficients form the reward oracle; cache is checked independently.
+    if any(after.failureCode==[1 2 3]), reward=-10; return; end
+    reward = 20*(norm(before.target-before.pEE)-norm(after.target-after.pEE))-0.01;
+    if after.failureCode==4, reward=reward-10; return; end
+    if norm(after.target-after.pEE)<=0.02, reward=reward+10; end
+    reward = reward+0.10*sum(min(after.obstacleClearances/0.05-1,0))-jointPenalty(after);
+end
+
+function penalty = jointPenalty(s)
+    q=s.q(1:7).'; limits=s.params.jointLimits;
+    nearest=min(q-limits(:,1),limits(:,2)-q);
+    penalty=0.02*sum(max(0,1-nearest/0.20).^2);
+end
+
+function state = activeFixture(base)
+    directions = [eye(3);-eye(3)];
+    for offset = [0.08 0.12 0.16]
+        for k = 1:size(directions,1)
+            state = base;
+            center = base.pEE.'+offset*directions(k,:);
+            state.obstacle = collisionSphere(0.02);
+            state.obstacle.Pose = trvec2tform(center);
+            [contact,distances] = collision.checkRobotCollision( ...
+                state.robot,state.q,state.obstacle,state.params.skipPairs);
+            if ~contact && min(distances)>0.005 && min(distances)<0.19
+                state.obstacle = collisionSphere(0.02+max(0,min(distances)-0.025));
+                state.obstacle.Pose = trvec2tform(center);
+                return;
+            end
+        end
+    end
+    error('environment:TestFixture','Could not construct a safe active sphere.');
 end

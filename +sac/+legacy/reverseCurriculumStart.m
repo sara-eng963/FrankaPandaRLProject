@@ -112,7 +112,7 @@ function [obs,state,info] = reverseCurriculumStart(feasibleState,distanceRange,r
             end
             if isfield(resetParams,'rrt'), resetParams.rrt.enabled = false; end
             state.params = resetParams;
-            [obs,state] = environment.resetFunction(state);
+            [obs,state] = environment.main.resetFunction(state);
             state.params = p;
             info.success = true;
             info.acceptedWalkSteps = step;

@@ -76,7 +76,7 @@ classdef ExpertDemonstrationCoordinator < handle
                 previousRng = rng;
                 guard = onCleanup(@() rng(previousRng));
                 interactions = self.Tracker.interactionCount();
-                [batch,statistics] = environment.executeExpertDemonstration( ...
+                [batch,statistics] = sac.legacy.executeExpertDemonstration( ...
                     self.Base,current.Scene,current.Suffix);
                 assert(self.Tracker.interactionCount()==interactions, ...
                     'Demonstration changed the autonomous interaction counter.');
@@ -148,8 +148,8 @@ classdef ExpertDemonstrationCoordinator < handle
     methods (Static,Access=private)
         function assertFailedPresent(buffer,failed)
             stored = allExperiences(buffer);
-            original = environment.ExpertDemonstrationCoordinator.rows(failed);
-            actual = environment.ExpertDemonstrationCoordinator.rows(stored);
+            original = sac.legacy.ExpertDemonstrationCoordinator.rows(failed);
+            actual = sac.legacy.ExpertDemonstrationCoordinator.rows(stored);
             assert(all(ismember(original,actual,'rows')), ...
                 'SAC:ExpertIntegrationUnsupported', ...
                 ['Failed SAC transitions are not committed/retained in the public replay buffer. ' ...

@@ -5,7 +5,7 @@
 From the project directory, the exact MATLAB training invocation is:
 
 ```matlab
-addpath('Scripts');
+addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
 result = SAC_Experiment(struct('curriculum',13,'mode',"train"));
 ```
 
@@ -115,7 +115,7 @@ normalization and all reward/termination calculations are unchanged.
 Exact evaluation-only diagnostic invocation from the project directory:
 
 ```matlab
-addpath('Scripts');
+addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
 diagnostic = diagnoseC13LinkClearanceObservations();
 ```
 
@@ -135,7 +135,7 @@ failure codes and numerical comparison errors. The diagnostic has not been run.
 Exact 21-input training invocation from the project directory:
 
 ```matlab
-addpath('Scripts');
+addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
 result = SAC_Experiment(struct('curriculum',13,'mode',"train", ...
     'c13LinkClearanceObservations',true));
 ```
@@ -158,7 +158,7 @@ settings. Enable it together with `c13LinkClearanceObservations=true` for a fres
 | Entropy learning rate | `3e-4` | `1e-8` |
 
 The original fresh-agent construction code now lives in the shared
-`freshSACSettings` function inside `Scripts/SAC_Experiment.m`. C09 and this opt-in
+`freshSACSettings` function inside `Scripts/SAC/SAC_Experiment.m`. C09 and this opt-in
 profile enter the same C09 branch. All other previous curricula and the original
 C13 profile retain their original construction settings. Before creating the
 comparison agent, the function compares **every public SAC and initialization
@@ -196,7 +196,7 @@ snapshot and comparison result.
 Exact MATLAB invocation from the project directory:
 
 ```matlab
-addpath('Scripts');
+addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
 result = SAC_Experiment(struct('curriculum',13,'mode',"train", ...
     'c13LinkClearanceObservations',true,'c13UseC09Hyperparameters',true));
 ```
@@ -214,7 +214,7 @@ before `train` opens the monitor. This new profile has not been executed or test
 Exact MATLAB invocation from the project directory:
 
 ```matlab
-addpath('Scripts');
+addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
 result = SAC_Experiment(struct('curriculum',14,'mode',"train"));
 ```
 
@@ -305,7 +305,7 @@ The evaluation-only diagnostic compares exactly
 `Training_Results/SAC/C14/Run_001/starting.mat` and `final.mat`:
 
 ```matlab
-addpath('Scripts');
+addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
 report = diagnoseC14PolicyBehavior();
 ```
 
@@ -366,7 +366,7 @@ and has not been executed or tested.
 Run only the saved active-obstacle comparison with:
 
 ```matlab
-addpath('Scripts');
+addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
 obstacleReport = diagnoseC14PolicyBehavior("obstacles");
 ```
 
@@ -424,7 +424,7 @@ This extension has not been executed or tested.
 From the project directory, the exact MATLAB training invocation is:
 
 ```matlab
-addpath('Scripts');
+addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
 result = SAC_Experiment(struct('curriculum',15,'mode',"train"));
 ```
 
@@ -528,7 +528,7 @@ MATLAB, tests, diagnostics, simulations or training were executed.
 From the project directory, the exact MATLAB training invocation is:
 
 ```matlab
-addpath('Scripts');
+addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
 result = SAC_Experiment(struct('curriculum',16,'mode',"train"));
 ```
 
@@ -649,13 +649,13 @@ commands, MATLAB, tests, diagnostics, simulations or training were executed.
 
 ## Active architecture
 
-`Scripts/SAC_Experiment.m` is a function entry point with a configuration block
+`Scripts/SAC/SAC_Experiment.m` is a function entry point with a configuration block
 near its beginning. It owns agent loading/creation, deterministic evaluation,
 explicit training, checkpoint selection and provenance. It does not consume base
-workspace variables. `Scripts/SAC_Environment.m` owns normalized actions, the
+workspace variables. `Scripts/SAC/SAC_Environment.m` owns normalized actions, the
 joint-limit reward term, ready-state construction and nearby-goal resets.
 Its file-local callbacks are valid MATLAB function handles; keep the file and
-`Scripts` on the path when restoring saved callbacks.
+`Scripts/SAC` on the path when restoring saved callbacks.
 
 The core reset, step, FK and collision modules are unchanged. The normalized
 adapter multiplies all seven actions by 0.01 rad, without clipping. The step
@@ -667,7 +667,7 @@ sphere, not trained obstacle avoidance.
 ## Configure and evaluate
 
 ```matlab
-addpath('Scripts');
+addpath('Scripts','Scripts/SAC','Scripts/Diagnostics','Scripts/Visualization');
 r = SAC_Experiment();  % mode="evaluate", no files saved and no training
 r = SAC_Experiment(struct('curriculum',5,'goalX',[0.03 0.04], ...
     'goalY',[-0.0125 0.005],'goalZ',0, ...
@@ -780,12 +780,55 @@ reset-reliability diagnostic tools remain available but are not part of this sui
 
 ## Git and historical files
 
-Only the two active SAC files, two new tests, documentation, provenance and scoped
-ignore changes are proposed for commits. Six superseded SAC scripts/reset helpers were removed from the active project
-after byte-for-byte backup verification. Their copies remain in the external
-pre-refactor backup. The historical evaluator and its two normalized-step wrappers
-remain locally intact and ignored for direct regression comparisons. Bulk results are ignored by directory,
-not by a global MAT-file rule. The unrelated modified Simulink model and untracked
-viewer remain outside this refactor's proposed commits. Distribute the protected
-checkpoint as a versioned external artifact, with its hash, rather than accidentally
-staging all research outputs.
+Bulk research results are ignored by directory, not by a global MAT-file rule.
+The historical evaluator and normalized-step helpers live only in `sac.legacy`.
+Historical entry points are preserved by Git, not by forwarding files.
+Earlier pre-refactor backups remain historical references, not package dependencies.
+The standalone viewer is in `Scripts/Visualization/pandaEpisodeViewer.m`. Distribute protected
+checkpoints externally with their provenance hashes, separate from source control.
+
+## Package organization and C16 loading
+
+Public `SAC_Experiment(...)` and `SAC_Environment(...)` entry points are unchanged.
+Supporting calls directly use `environment.main`, `environment.scenario`,
+`environment.curriculum`, `sac.training`, `sac.evaluation` and `sac.legacy`.
+Each implementation exists once. The six original class implementations now live
+in the SAC packages, inherit directly from `handle`, and use updated qualified self
+references. No root environment aliases or compatibility subclasses remain.
+Source hashing covers the authoritative package trees. Numerical behavior, curriculum
+tables, agent settings and selection protocols are unchanged.
+
+For C16, native agent loading is distinct from restoring a saved training session.
+Controller/tracker snapshots are structs, while saved `trainingOptions` captures
+historical controller/tracker objects through `StopTrainingValue`. Rebuild controls
+and environment callbacks using the current source; do not assume loading those old
+session callbacks is necessary for agent continuation. No historical compatibility
+file is retained without evidence of an agent-loading dependency. Agent-only MATLAB
+loading remains unverified; the exact C16 Run_001 files requiring verification are
+listed in [environment design](Environment-Design.md#c16-compatibility-evidence-and-pending-verification).
+
+The existing curriculum-16 invocation still starts from the prescribed C15 checkpoint;
+it does not implement arbitrary resumption from a C16 checkpoint. That protocol was
+not modified. Saved results, agents, configurations and historical hashes are untouched.
+
+## Ordinary script subfolders
+
+The public entry points are `Scripts/SAC/SAC_Experiment.m` and
+`Scripts/SAC/SAC_Environment.m`. Add `Scripts/SAC` before invoking their unchanged
+function names. Diagnostics are in `Scripts/Diagnostics`; the standalone viewer is
+in `Scripts/Visualization`. Shared `create_rl_environment.m` and `robot_setup.m`
+remain directly under `Scripts`. No forwarding files exist at former paths.
+
+SAC and diagnostic functions now climb three directory levels to find the project
+root, including the expert branch and all C14/C15/C16 continuation branches. Source
+hashing recursively includes every `.m` file under `Scripts` as well as both package
+trees. These are path changes only; numerical and training implementations are unchanged.
+
+For C16, selective loading of `agent` from `best.mat`, `final.mat` and the latest
+checkpoint still needs MATLAB verification with `Scripts/SAC` on the path. Existing
+file-local function names are retained, but saved handles may encode old source paths.
+Rebuild the environment and session callbacks from current source; full restoration
+of historical `trainingOptions`, training statistics or checkpoint `info` is a separate
+check. No checkpoint, agent or saved callback was rewritten, and no compatibility
+wrapper was introduced. See the environment design notes for the specific Run_001
+files and the existing fixed C15-to-C16 continuation restriction.

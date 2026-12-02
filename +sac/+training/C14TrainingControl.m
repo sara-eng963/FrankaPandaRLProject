@@ -25,7 +25,7 @@ classdef C14TrainingControl < handle
             self.Tracker = tracker;
         end
         function observe(self,~,pathTraining,source,isPeriodic)
-            assessment = environment.C14TrainingControl.assess(pathTraining);
+            assessment = sac.training.C14TrainingControl.assess(pathTraining);
             improved = assessment.Eligible && pathTraining.P25ActiveRate>self.BestRate;
             if improved
                 selected = string(source);
@@ -117,7 +117,7 @@ classdef C14TrainingControl < handle
                 'LowRetention',[fixed<96 random<96 inactive<32]);
         end
         function eligible = isEligible(report)
-            assessment = environment.C14TrainingControl.assess(report);
+            assessment = sac.training.C14TrainingControl.assess(report);
             eligible = assessment.Eligible;
         end
     end

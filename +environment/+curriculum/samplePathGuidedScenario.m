@@ -17,7 +17,7 @@ function [state,selection,attempts,verifiedSuffix] = samplePathGuidedScenario(ba
         state = base;
         state.params = base.scenarioParams;
         try
-            [~,state,~,trajectory] = environment.resetEpisodeWithRetries(state);
+            [~,state,~,trajectory] = environment.main.resetEpisodeWithRetries(state);
         catch cause
             if ~strcmp(cause.identifier,'environment:resetEpisodeWithRetries:Exhausted')
                 rethrow(cause);
@@ -26,7 +26,7 @@ function [state,selection,attempts,verifiedSuffix] = samplePathGuidedScenario(ba
             lastFailure = cause;
             continue;
         end
-        [selection,valid,reason] = environment.selectPathGuidedStarts(state,trajectory,fractions);
+        [selection,valid,reason] = environment.curriculum.selectPathGuidedStarts(state,trajectory,fractions);
         if valid
             if nargout>=4, verifiedSuffix=trajectory(selection.RouteIndices(1):end,:); end
             return;

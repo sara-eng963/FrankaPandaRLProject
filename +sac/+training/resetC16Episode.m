@@ -13,7 +13,7 @@ function [observation,state] = resetC16Episode(base,protocol)
     if categoryIndex<=8
         % The same generator/distribution supplies each active/inactive pair.
         % Only the accepted physical task and selected q enter the RL episode.
-        [sample,selection] = environment.samplePathGuidedScenario(base,fraction);
+        [sample,selection] = environment.curriculum.samplePathGuidedScenario(base,fraction);
         state.q = selection.InitialQ;
         state.target = sample.target;
         state.obstacle = sample.obstacle;
@@ -29,7 +29,7 @@ function [observation,state] = resetC16Episode(base,protocol)
             state.params.maxResetAttempts = base.maxResetAttempts;
         end
     end
-    [raw,state] = environment.resetFunction(state);
+    [raw,state] = environment.main.resetFunction(state);
     observation = SAC_Environment("encode",raw,state);
     assert(isequal(size(observation),[21 1]) && all(isfinite(observation)), ...
         'SAC:C16Observation','Expected the original finite normalized 21-input representation.');

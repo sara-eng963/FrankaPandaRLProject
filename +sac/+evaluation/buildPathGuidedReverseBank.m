@@ -37,7 +37,7 @@ function [banks,generation] = buildPathGuidedReverseBank(base)
         'success',false);
     for scenario = 1:N
         try
-            [state,selection,attempts] = environment.samplePathGuidedScenario(base,fractions,maxCandidates);
+            [state,selection,attempts] = environment.curriculum.samplePathGuidedScenario(base,fractions,maxCandidates);
         catch cause
             if ~strcmp(cause.identifier,'SAC:PathGuidedScenarioExhausted'), rethrow(cause); end
             failure = MException('SAC:PathGuidedBankExhausted', ...

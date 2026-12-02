@@ -206,7 +206,7 @@ function result = SAC_Experiment(overrides)
     if cfg.c12ExpertDemonstrations
         % Reuse the actual guarded Run_008 protocol, rather than assuming its
         % seed/budget or replacing any learning options in the loaded agent.
-        expertRoot = fileparts(fileparts(mfilename('fullpath')));
+        expertRoot = fileparts(fileparts(fileparts(mfilename('fullpath'))));
         expertConfigSource = fullfile(expertRoot,'Training_Results/SAC/C12/Run_008/config.mat');
         assert(isfile(expertConfigSource),'SAC:ExpertConfiguration','Missing guarded Run_008 config.mat.');
         expertSource = load(expertConfigSource,'cfg','pathBanks');
@@ -409,8 +409,8 @@ function result = SAC_Experiment(overrides)
 
     %% 3. Set project paths and reproducible random seed
     % Restore the caller's RNG state when this function exits.
-    root = fileparts(fileparts(mfilename('fullpath')));
-    addpath(root, fullfile(root, 'Scripts'));
+    root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
+    addpath(root, fullfile(root, 'Scripts'), fullfile(root, 'Scripts', 'SAC'));
 
     if cfg.c12PathGuardedResume
         guardedBankSource = fullfile(root,'Training_Results/SAC/C12/Run_007/config.mat');
@@ -478,7 +478,7 @@ function result = SAC_Experiment(overrides)
         % This exit precedes every load(...,'agent'), replay insertion and file
         % write. The diagnostic has no protected agent object to modify.
         result = struct('config',cfg,'trainingStarted',false,'runDirectory',"");
-        result.expertDemonstrations = environment.diagnoseExpertDemonstrations(base,env);
+        result.expertDemonstrations = sac.legacy.diagnoseExpertDemonstrations(base,env);
         result.provenance = struct('configurationSource',string(expertConfigSource), ...
             'configurationSHA256',fileHash(expertConfigSource),'sourceHashes',sourceHashes(root), ...
             'rewardParameters',base.params.reward,'ProtectedAgentLoaded',false);
@@ -807,7 +807,7 @@ end
         'runDirectory', "");
     if cfg.c12PathGuidedTraining, result.pathBanks = pathBanks; end
     if cfg.c12PathGuardedResume
-        result.guardPreflight = environment.PathGuardedResumeControl.assess(baseline.pathTraining);
+        result.guardPreflight = sac.legacy.PathGuardedResumeControl.assess(baseline.pathTraining);
     end
     if cfg.c12ReverseCurriculum
         result.reverseBank = reverseBank;
@@ -832,7 +832,7 @@ end
 
     %% 7. Prepare a new, uniquely named training run
     if cfg.c12PathGuardedResume
-        assert(environment.PathGuardedResumeControl.isEligible(baseline.pathTraining), ...
+        assert(sac.legacy.PathGuardedResumeControl.isEligible(baseline.pathTraining), ...
             'SAC:GuardPreflight','Starting checkpoint failed guarded retention requirements; training was not started.');
     end
     % requireBaselineSuccess=false bypasses historical starting-policy checks.
@@ -870,7 +870,7 @@ end
 
     guardControl = [];
     if cfg.c12PathGuardedResume
-        guardControl = environment.PathGuardedResumeControl( ...
+        guardControl = sac.legacy.PathGuardedResumeControl( ...
             runDirectory,cfg.maxTrainingSteps,base.pathTrainingTracker);
         % R2025b supported constructor API: custom criteria receive trainingStats
         % and return a logical stop flag. No exceptions/UI manipulation to stop.
@@ -1187,8 +1187,8 @@ function result = runC16Continuation(overrides)
                 'SAC:C16Configuration','C16 requires its prescribed %s.',name);
         end
     end
-    root = fileparts(fileparts(mfilename('fullpath')));
-    addpath(root,fullfile(root,'Scripts'));
+    root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
+    addpath(root,fullfile(root,'Scripts'),fullfile(root,'Scripts','SAC'));
     sourceDirectory = fullfile(root,'Training_Results/SAC/C15/Run_001');
     sourceCheckpoint = fullfile(root,controls.startCheckpoint);
     sourceConfig = fullfile(sourceDirectory,'config.mat');
@@ -1229,7 +1229,7 @@ function result = runC16Continuation(overrides)
         'DedicatedP75Stage',false,'TrainingCategories',{categories}, ...
         'EpisodeProbabilities',[0.05 0.10 0.10 0.25 0.025 0.05 0.05 0.125 0.125 0.125], ...
         'RemainingFractions',[0.25 0.50 0.75 1 0.25 0.50 0.75 1 NaN NaN], ...
-        'ResetFunction',"environment.resetC16Episode",'EvaluationFrequency',250, ...
+        'ResetFunction',"sac.training.resetC16Episode",'EvaluationFrequency',250, ...
         'EvaluationFrequencyUnit',"Completed autonomous training episodes", ...
         'PrimaryPolicy',"NativeStochastic",'ComparisonPolicy',"NativeDeterministicAtConfirmation", ...
         'ScreeningRepetitions',1,'ConfirmationRepetitions',5, ...
@@ -1265,12 +1265,6 @@ function result = runC16Continuation(overrides)
         'matlabVersion',string(version),'toolboxes',ver,'sourceHashes',sourceHashes(root), ...
         'completeAgentContinuation',true,'reconstructedAgent',false, ...
         'expertDemonstrations',false,'replayInjection',false,'customActionSampling',false);
-    newSources = {'+environment/resetC16Episode.m','+environment/evaluateC16Policies.m', ...
-        '+environment/C16TrainingControl.m'};
-    for i = 1:numel(newSources)
-        provenance.sourceHashes(end+1) = struct('file',string(newSources{i}), ...
-            'sha256',fileHash(fullfile(root,newSources{i})));
-    end
     try
         loaded = load(sourceCheckpoint,'agent','trainingOutcomes','evaluation','pathTraining','guardState');
         assert(isfield(loaded,'agent') && isa(loaded.agent,'rl.agent.rlSACAgent'), ...
@@ -1291,7 +1285,7 @@ function result = runC16Continuation(overrides)
         sourceSelection.CompleteLearningStateMatched = preservation.SelectedBestMatchesFinal.AllPreserved;
         clear selectedBest;
         [base,observationInfo,actionInfo] = SAC_Environment("template",envCfg);
-        base.pathTrainingTracker = environment.PathGuidedTrainingTracker(categories);
+        base.pathTrainingTracker = sac.training.PathGuidedTrainingTracker(categories);
         validatePathValidationBank(pathBanks,base);
         c16ValidateReachingBank(reachingBank,pathBanks,base);
         assert(isequal(observationInfo.Dimension,[21 1]) && isequal(actionInfo.Dimension,[7 1]) && ...
@@ -1299,7 +1293,7 @@ function result = runC16Continuation(overrides)
             ~isfield(base,'expertCoordinator'),'SAC:C16Interface','C16 must preserve the 21/7 interface and 2 cm rule.');
         env = rlFunctionEnv(observationInfo,actionInfo, ...
             @(action,state) SAC_Environment("step",action,state), ...
-            @() environment.resetC16Episode(base,cfg.c16Continuation));
+            @() sac.training.resetC16Episode(base,cfg.c16Continuation));
         verifyAgent(agent,env);
         assert(isequaln(publicOptionSnapshot(agent.AgentOptions),publicOptionSnapshot(inherited.cfg.agentOptions)), ...
             'SAC:C16Options','Loaded SAC options differ from the exact saved C15 configuration.');
@@ -1348,7 +1342,7 @@ function result = runC16Continuation(overrides)
         'preservation',preservation,'pathBanks',pathBanks,'reachingBank',reachingBank, ...
         'trainingStarted',false,'runDirectory',runDirectory);
     if cfg.mode=="evaluate", return; end
-    guardControl = environment.C16TrainingControl(runDirectory,cfg.maxTrainingSteps, ...
+    guardControl = sac.training.C16TrainingControl(runDirectory,cfg.maxTrainingSteps, ...
         base.pathTrainingTracker,cfg.c16Continuation);
     trainingOptions = rlTrainingOptions( ...
         MaxEpisodes=cfg.maxTrainingSteps,MaxStepsPerEpisode=base.params.maxSteps, ...
@@ -1451,7 +1445,7 @@ function selection = c16VerifyC15Selection(loaded,sourceDirectory,inherited,hash
         isequaln(loaded.pathTraining,saved.finalPathTraining) && ...
         isequaln(loaded.guardState,saved.guardState), ...
         'SAC:C16Selection','C15 final, best and results disagree about the confirmed selected evaluation.');
-    assessment = environment.C15TrainingControl.assess(loaded.pathTraining);
+    assessment = sac.training.C15TrainingControl.assess(loaded.pathTraining);
     counts = c16BaselineCounts(loaded.pathTraining);
     assert(assessment.Eligible && counts.Matched && saved.bestRate==174/200 && ...
         best.bestRate==saved.bestRate && loaded.guardState.BestRate==saved.bestRate && ...
@@ -1517,13 +1511,13 @@ function evaluation = evaluateC16Checkpoint(agent,base,pathBanks,reachingBank,cf
         'Primary',struct(),'Deterministic',struct(),'ConfirmationReason',"initial/final confirmation");
     confirm = forceConfirmation;
     if ~forceConfirmation
-        screening = environment.evaluateC16Policies(agent,base,pathBanks,reachingBank,1,seeds);
+        screening = sac.evaluation.evaluateC16Policies(agent,base,pathBanks,reachingBank,1,seeds);
         evaluation.Screening = screening; evaluation.Primary = screening.Stochastic;
         [confirm,reason] = guardControl.shouldConfirm(screening.Stochastic);
         evaluation.ConfirmationReason = reason;
     end
     if confirm
-        confirmation = environment.evaluateC16Policies(agent,base,pathBanks,reachingBank,5,seeds);
+        confirmation = sac.evaluation.evaluateC16Policies(agent,base,pathBanks,reachingBank,5,seeds);
         evaluation.Confirmation = confirmation; evaluation.HasConfirmation = true;
         evaluation.Primary = confirmation.Stochastic; evaluation.Deterministic = confirmation.Deterministic;
     end
@@ -1580,8 +1574,8 @@ function result = runC15Continuation(overrides)
                 'SAC:C15Configuration','C15 requires its prescribed %s.',name);
         end
     end
-    root = fileparts(fileparts(mfilename('fullpath')));
-    addpath(root,fullfile(root,'Scripts'));
+    root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
+    addpath(root,fullfile(root,'Scripts'),fullfile(root,'Scripts','SAC'));
     sourceDirectory = fullfile(root,'Training_Results/SAC/C14/Run_001');
     sourceCheckpoint = fullfile(root,controls.startCheckpoint);
     sourceConfig = fullfile(sourceDirectory,'config.mat');
@@ -1716,7 +1710,7 @@ function result = runC15Continuation(overrides)
         'trainingStarted',false,'runDirectory',runDirectory);
     if cfg.mode=="evaluate", return; end
 
-    guardControl = environment.C15TrainingControl(runDirectory,cfg.maxTrainingSteps,base.pathTrainingTracker);
+    guardControl = sac.training.C15TrainingControl(runDirectory,cfg.maxTrainingSteps,base.pathTrainingTracker);
     trainingOptions = rlTrainingOptions( ...
         MaxEpisodes=cfg.maxTrainingSteps,MaxStepsPerEpisode=base.params.maxSteps, ...
         StopTrainingCriteria="Custom", ...
@@ -1815,12 +1809,12 @@ function evaluation = evaluateC15Checkpoint(agent,base,pathBanks,reachingBank,cf
 % Screen once. Only a complete five-repetition result can qualify a snapshot.
     stateBefore = captureC14LearningState(agent);
     seeds = cfg.c15Continuation.EvaluationSeeds;
-    screening = environment.evaluateC15Policies(agent,base,pathBanks,reachingBank,1,seeds);
-    assessment = environment.C15TrainingControl.assess(screening.Stochastic);
+    screening = sac.evaluation.evaluateC15Policies(agent,base,pathBanks,reachingBank,1,seeds);
+    assessment = sac.training.C15TrainingControl.assess(screening.Stochastic);
     evaluation = struct('Screening',screening,'HasConfirmation',false, ...
         'Confirmation',struct(),'Primary',screening.Stochastic,'Deterministic',screening.Deterministic);
     if confirmAlways || assessment.Eligible
-        confirmation = environment.evaluateC15Policies(agent,base,pathBanks,reachingBank,5,seeds);
+        confirmation = sac.evaluation.evaluateC15Policies(agent,base,pathBanks,reachingBank,5,seeds);
         evaluation.Confirmation = confirmation; evaluation.HasConfirmation = true;
         evaluation.Primary = confirmation.Stochastic;
         evaluation.Deterministic = confirmation.Deterministic;
@@ -1871,8 +1865,8 @@ function result = runC14Continuation(overrides)
                 'SAC:C14Configuration','C14 requires its prescribed %s.',name);
         end
     end
-    root = fileparts(fileparts(mfilename('fullpath')));
-    addpath(root,fullfile(root,'Scripts'));
+    root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
+    addpath(root,fullfile(root,'Scripts'),fullfile(root,'Scripts','SAC'));
     sourceDirectory = fullfile(root,'Training_Results/SAC/C13_LinkClearance/Run_002');
     sourceConfig = fullfile(sourceDirectory,'config.mat');
     sourceCheckpoint = fullfile(root,controls.startCheckpoint);
@@ -2000,7 +1994,7 @@ function result = runC14Continuation(overrides)
         assert(baselineVerification.Matched,'SAC:C14Baseline', ...
             'C14 baseline mismatch: expected [25 40 17 11 4 115 110], received %s. Training aborted.', ...
             mat2str(baselineVerification.ActualCounts));
-        assert(environment.C14TrainingControl.isEligible(baseline.pathTraining), ...
+        assert(sac.training.C14TrainingControl.isEligible(baseline.pathTraining), ...
             'SAC:C14Baseline','Verified source failed C14 checkpoint eligibility.');
     catch cause
         if strlength(runDirectory)>0
@@ -2015,7 +2009,7 @@ function result = runC14Continuation(overrides)
         'pathBanks',pathBanks,'trainingStarted',false,'runDirectory',runDirectory);
     if cfg.mode=="evaluate", return; end
 
-    guardControl = environment.C14TrainingControl(runDirectory,cfg.maxTrainingSteps,base.pathTrainingTracker);
+    guardControl = sac.training.C14TrainingControl(runDirectory,cfg.maxTrainingSteps,base.pathTrainingTracker);
     trainingOptions = rlTrainingOptions( ...
         MaxEpisodes=cfg.maxTrainingSteps,MaxStepsPerEpisode=400, ...
         StopTrainingCriteria="Custom", ...
@@ -2454,7 +2448,7 @@ function [statistic, scores, data] = ...
         state.obstacle = collisionSphere(obstacleScenarios.ObstacleRadii(i));
         state.obstacle.Pose = trvec2tform(obstacleScenarios.ObstacleCenters(i,:));
     end
-        [obs, state] = environment.resetFunction(state);
+        [obs, state] = environment.main.resetFunction(state);
         obs = SAC_Environment("encode",obs,state);
         if recordClearance
             data.InitialTargetDistances(i) = norm(state.target-state.pEE);
@@ -2599,26 +2593,11 @@ end
 
 function hashes = sourceHashes(root)
 %SOURCEHASHES Record source-file checksums for experiment provenance.
+    % Include the authoritative package implementations and scenario/IK sources.
     files = [ ...
-        dir(fullfile(root, 'Scripts', 'SAC_*.m')); ...
-        dir(fullfile(root, 'Scripts', 'diagnoseC13LinkClearanceObservations.m')); ...
-        dir(fullfile(root, 'Scripts', 'robot_setup.m')); ...
-        dir(fullfile(root, '+environment', 'stepFunction.m')); ...
-        dir(fullfile(root, '+environment', 'resetFunction.m')); ...
-        dir(fullfile(root, '+environment', 'reverseCurriculumStart.m')); ...
-        dir(fullfile(root, '+environment', 'checkScenarioFeasibility.m')); ...
-        dir(fullfile(root, '+environment', 'resetEpisodeWithRetries.m')); ...
-        dir(fullfile(root, '+environment', 'buildPathGuidedReverseBank.m')); ...
-        dir(fullfile(root, '+environment', 'selectPathGuidedStarts.m')); ...
-        dir(fullfile(root, '+environment', 'samplePathGuidedScenario.m')); ...
-        dir(fullfile(root, '+environment', 'PathGuidedTrainingTracker.m')); ...
-        dir(fullfile(root, '+environment', 'PathGuardedResumeControl.m')); ...
-        dir(fullfile(root, '+environment', 'C14TrainingControl.m')); ...
-        dir(fullfile(root, '+environment', 'C15TrainingControl.m')); ...
-        dir(fullfile(root, '+environment', 'evaluateC15Policies.m')); ...
-        dir(fullfile(root, '+environment', 'ExpertDemonstrationCoordinator.m')); ...
-        dir(fullfile(root, '+environment', 'executeExpertDemonstration.m')); ...
-        dir(fullfile(root, '+environment', 'diagnoseExpertDemonstrations.m')); ...
+        dir(fullfile(root, 'Scripts', '**', '*.m')); ...
+        dir(fullfile(root, '+environment', '**', '*.m')); ...
+        dir(fullfile(root, '+sac', '**', '*.m')); ...
         dir(fullfile(root, '+kinematics', '*.m')); ...
         dir(fullfile(root, '+collision', '*.m'))];
 
@@ -2857,7 +2836,7 @@ function result = selectWorkspaceCheckpoint( ...
         selectionMetric = "P50ActiveRate";
         eligible = @(r) sum(r.Fixed.Success)>=114 && sum(r.Random.Success)>=108;
         if result.config.c12PathGuardedResume
-            eligible = @(r) environment.PathGuardedResumeControl.isEligible(r);
+            eligible = @(r) sac.legacy.PathGuardedResumeControl.isEligible(r);
         end
         metric = @(r) r.P50ActiveRate;
         if result.config.curriculum==13
@@ -3081,7 +3060,7 @@ function report = evaluateC11(agent,base,N,targetSeed,startSeed,randomOnly)
         state.params.maxResetAttempts = ...
             base.maxResetAttempts;
 
-        [~,state] = environment.resetFunction(state);
+        [~,state] = environment.main.resetFunction(state);
 
         initialQ(i,:) = state.q;
         initialPositions(i,:) = state.pEE.';
@@ -3230,11 +3209,11 @@ function bank = buildC12ValidationBank(base,reverseCurriculum,distanceRange,N,ba
         state.params = base.scenarioParams;
         if reverseCurriculum
             try
-                [~,state] = environment.resetEpisodeWithRetries(state);
+                [~,state] = environment.main.resetEpisodeWithRetries(state);
                 bank.OriginalInitialQ(i,:) = state.q;
                 bank.GoalQ(i,:) = state.sampledGoalQ;
                 bank.OriginalRRTRouteSteps(i) = state.rrtRouteSteps;
-                [~,state,info] = environment.reverseCurriculumStart( ...
+                [~,state,info] = sac.legacy.reverseCurriculumStart( ...
                     state,distanceRange,bank.RequestedTargetDistances(i));
             catch cause
                 failure = MException('SAC:ReverseBankGeneration', ...
@@ -3247,7 +3226,7 @@ function bank = buildC12ValidationBank(base,reverseCurriculum,distanceRange,N,ba
             bank.InitialTargetDistances(i) = info.initialTargetDistance;
             bank.GenerationDiagnostics{i} = info;
         else
-            [~,state] = environment.resetEpisodeWithRetries(state);
+            [~,state] = environment.main.resetEpisodeWithRetries(state);
         end
         bank.InitialQ(i,:) = state.q;
         bank.InitialPositions(i,:) = state.pEE.';
@@ -3338,7 +3317,7 @@ function report = evaluateC12PathGuidedReverse(agent,base,banks,generation,polic
 % Only the selected initial configuration changes. Replay never loads a path
 % into policy observations, episode state, replay memory or learning APIs.
     if nargin<3
-        [banks,generation] = environment.buildPathGuidedReverseBank(base);
+        [banks,generation] = sac.evaluation.buildPathGuidedReverseBank(base);
     elseif nargin<4
         generation = struct('Seed',2061,'Source',"Provided numerical bank");
     end
@@ -3476,7 +3455,7 @@ function report = evaluatePathGuidedTraining(agent,base,pathBanks)
             fprintf('Training category %s: %d/%d completed successes (%.1f%%)\n', ...
                 name,outcomes.Successes,outcomes.Count,100*outcomes.SuccessRate);
         end
-        report.GuardAssessment = environment.PathGuardedResumeControl.assess(report);
+        report.GuardAssessment = sac.legacy.PathGuardedResumeControl.assess(report);
     end
     if isfield(base,'c13Autonomous') && base.c13Autonomous
         categories = {'P25Active','P25Inactive','WorkspaceFixed','WorkspaceRandom'};

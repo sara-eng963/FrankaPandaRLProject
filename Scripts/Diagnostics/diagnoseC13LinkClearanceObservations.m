@@ -3,8 +3,8 @@ function report = diagnoseC13LinkClearanceObservations()
 % Builds static environments and fresh interface-only agents. No checkpoint,
 % validation-bank load, scenario planning, demonstrations or replay insertion.
 % Includes independent isolated-geometry robot copies, not another cache check.
-    root = fileparts(fileparts(mfilename('fullpath')));
-    addpath(root,fullfile(root,'Scripts'));
+    root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
+    addpath(root,fullfile(root,'Scripts'),fullfile(root,'Scripts','SAC'));
     before = rng;
     guard = onCleanup(@() rng(before)); %#ok<NASGU>
     rng(2073,'twister');
@@ -108,7 +108,7 @@ function state = withoutLinkObservations(state)
 end
 
 function [observation,state] = staticReset(state)
-    [raw,state] = environment.resetFunction(state);
+    [raw,state] = environment.main.resetFunction(state);
     observation = SAC_Environment("encode",raw,state);
 end
 

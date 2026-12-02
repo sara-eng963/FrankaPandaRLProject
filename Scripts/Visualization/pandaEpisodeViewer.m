@@ -5,25 +5,19 @@ function pandaEpisodeViewer(stateBefore, stateAfter, isDone)
 %
 % PURPOSE
 %   Visualize the robot, the stationary spherical obstacle, the Cartesian
-%   target and the actual end-effector path while a Simulink episode runs.
+%   target and the actual end-effector path during a MATLAB episode.
 %   This is a display-only function: it does NOT calculate robot actions,
 %   collision decisions, rewards, or changes to the environment state.
 %
-% HOW THIS CONNECTS TO SIMULINK
-%   1. Save this file in <FrankaPandaRLProject>/simulink/.
-%   2. Create a MATLAB Function block named Panda Visualizer and paste:
-%
-%       function passthrough = fcn(stateBefore,stateAfter,isDone)
-%       %#codegen
-%       coder.extrinsic('pandaEpisodeViewer');
-%       pandaEpisodeViewer(stateBefore,stateAfter,isDone);
-%       passthrough = stateAfter;
-%       end
-%
-%   3. Connect stateBefore to the 19-element state BEFORE the step
-%      function, stateAfter to its 19-element NextState output, and isDone
-%      to its terminal flag. Connect passthrough to a Terminator block.
-%   4. Use ordinary (normal-mode) Simulink simulation, not generated code.
+% MATLAB USE
+%   addpath('Scripts','Scripts/Visualization');
+%   pack = @(s) [s.q(1:7).'; s.pEE(:); s.target(:); ...
+%       s.obstacle.Pose(1:3,4); s.obstacle.Radius; ...
+%       s.stepCount; s.failureCode];
+%   before = pack(env.Info);
+%   [~,~,done] = step(env,action);
+%   pandaEpisodeViewer(before,pack(env.Info),done);
+%   Inputs are physical states, not normalized 21-element observations.
 %
 % STATE VECTOR: THE EXISTING PANDA PROJECT CONTRACT (19 x 1)
 %     1:7    seven arm joint positions [rad]
@@ -39,11 +33,9 @@ function pandaEpisodeViewer(stateBefore, stateAfter, isDone)
 %   position, so the visible path includes the initial point. stateAfter
 %   supplies the next position, which includes the final terminal step.
 %
-% TRAINING COST
-%   Robot visualization is relatively expensive. Disable/comment out the
-%   Panda Visualizer subsystem for large training experiments. Use it for
-%   short tests or for evaluation simulations, exactly like Lab 3's
-%   visualization subsystem. Display frames are deliberately decimated.
+% DISPLAY COST
+%   Use during short diagnostic/evaluation rollouts; omit viewer calls from
+%   training loops. Display frames are deliberately decimated.
 % =========================================================================
 
     % ---- User-adjustable visualization settings -------------------------
@@ -53,7 +45,7 @@ function pandaEpisodeViewer(stateBefore, stateAfter, isDone)
 
     persistent robot fig ax previousStep previousState episodeNumber eePath
 
-    % Ignore incomplete/invalid initialisation evaluations by Simulink.
+    % Ignore incomplete/invalid initialization inputs.
     if ~isnumeric(stateBefore) || ~isnumeric(stateAfter) || ...
             numel(stateBefore) ~= 19 || numel(stateAfter) ~= 19 || ...
             any(~isfinite(stateBefore(:))) || any(~isfinite(stateAfter(:)))
@@ -75,9 +67,9 @@ function pandaEpisodeViewer(stateBefore, stateAfter, isDone)
         episodeNumber = 0;
     end
 
-    % A decreasing/repeated step number indicates a new Simulink episode.
+    % A decreasing/repeated step number indicates a new episode.
     % The step counter resets to zero before an episode, then advances to 1.
-    % Simulink may evaluate a block more than once at a single sample.
+    % Callers may present the same state more than once.
     % A repeated IDENTICAL state is not a new episode. An independently
     % randomized episode can still begin at the same step number.
     newEpisode = isempty(previousStep) || stepNumber < previousStep || ...

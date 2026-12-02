@@ -10,9 +10,20 @@ function [InitialObs, LoggedSignals, status, verifiedTrajectory] = resetFunction
 % Optional fourth output exposes only the accepted scenario's verified RRT
 % subdivisions. It is never stored in LoggedSignals or in the RL observation.
 % It is empty when RRT validation is disabled or bounded sampling fails.
+% params.normalizedInterface=true selects the standard normalized 21-vector;
+% omitted/false preserves raw 14-vector output for historical adapters.
 
     LoggedSignals = initialState;
     p = LoggedSignals.params;
+    normalizedInterface = isfield(p,'normalizedInterface') && ...
+        isequal(p.normalizedInterface,true);
+    if normalizedInterface
+        assert(isfield(p,'linkClearanceObservations') && p.linkClearanceObservations, ...
+            'environment:ClearanceObservation','The standard interface requires link clearances.');
+    end
+    % Standard resets reuse distances from validation of the accepted pose and
+    % sphere. Never reuse a cache supplied by an earlier episode/template.
+    acceptedClearances = [];
     q = LoggedSignals.q;
     captureTrajectory = nargout >= 4;
     verifiedTrajectory = [];
@@ -129,6 +140,10 @@ function [InitialObs, LoggedSignals, status, verifiedTrajectory] = resetFunction
                 isColliding = checkCollision( ...
                     LoggedSignals.robot, qCandidate, ...
                     "SkippedSelfCollisions", p.skipPairs);
+            elseif normalizedInterface
+                [isColliding,startClearances] = collision.checkRobotCollision( ...
+                    LoggedSignals.robot, qCandidate, ...
+                    LoggedSignals.obstacle, p.skipPairs);
             else
                 isColliding = collision.checkRobotCollision( ...
                     LoggedSignals.robot, qCandidate, ...
@@ -159,6 +174,9 @@ function [InitialObs, LoggedSignals, status, verifiedTrajectory] = resetFunction
 
             q = qCandidate;
             pStart = pCandidate;
+            if normalizedInterface && ~randomizeObstacle
+                acceptedClearances = startClearances;
+            end
             accepted = true;
             % Exit sampling loop because we have found a calid start
             break;
@@ -191,6 +209,10 @@ function [InitialObs, LoggedSignals, status, verifiedTrajectory] = resetFunction
             isColliding = checkCollision( ...
                 LoggedSignals.robot, q, ...
                 "SkippedSelfCollisions", p.skipPairs);
+        elseif normalizedInterface
+            [isColliding,acceptedClearances] = collision.checkRobotCollision( ...
+                LoggedSignals.robot, q, ...
+                LoggedSignals.obstacle, p.skipPairs);
         else
             isColliding = collision.checkRobotCollision( ...
                 LoggedSignals.robot, q, ...
@@ -220,10 +242,10 @@ function [InitialObs, LoggedSignals, status, verifiedTrajectory] = resetFunction
         assert(p.minTargetDistance>p.positionTolerance, ...
             'Minimum target distance must exceed the position tolerance.');
         if randomizeObstacle
-            [targetCandidate,qGoal,g] = environment.sampleGoalConfiguration( ...
+            [targetCandidate,qGoal,g] = environment.scenario.sampleGoalConfiguration( ...
                 LoggedSignals.robot,LoggedSignals.eeFrame,q,p);
         else
-            [targetCandidate,qGoal,g] = environment.sampleGoalConfiguration( ...
+            [targetCandidate,qGoal,g] = environment.scenario.sampleGoalConfiguration( ...
                 LoggedSignals.robot,LoggedSignals.eeFrame,q,p,LoggedSignals.obstacle);
         end
         if recordDiagnostics
@@ -559,8 +581,14 @@ for attempt = 1:maxAttempts
                 continue;
             end
 
-            if collision.checkRobotCollision( ...
-                    LoggedSignals.robot, q, candidate, p.skipPairs)
+            if normalizedInterface
+                [startCollision,candidateClearances] = collision.checkRobotCollision( ...
+                    LoggedSignals.robot, q, candidate, p.skipPairs);
+            else
+                startCollision = collision.checkRobotCollision( ...
+                    LoggedSignals.robot, q, candidate, p.skipPairs);
+            end
+            if startCollision
                 if recordDiagnostics
                     diag.startCollisionRejects = diag.startCollisionRejects + 1;
                     diag.candidateCodes(attempt) = 2;
@@ -591,17 +619,17 @@ if useRRT
     end
     if captureTrajectory
         [feasible, routeSteps, rrtStats, candidateTrajectory] = ...
-            environment.checkScenarioFeasibility( ...
+            environment.scenario.checkScenarioFeasibility( ...
                 LoggedSignals.robot, q, LoggedSignals.sampledGoalQ, ...
                 candidate, p.skipPairs, p.maxIncrement, p.maxSteps, p.rrt);
     elseif recordDiagnostics
         [feasible, routeSteps, rrtStats] = ...
-            environment.checkScenarioFeasibility( ...
+            environment.scenario.checkScenarioFeasibility( ...
                 LoggedSignals.robot, q, LoggedSignals.sampledGoalQ, ...
                 candidate, p.skipPairs, p.maxIncrement, p.maxSteps, p.rrt);
     else
         [feasible, routeSteps] = ...
-            environment.checkScenarioFeasibility( ...
+            environment.scenario.checkScenarioFeasibility( ...
                 LoggedSignals.robot, q, LoggedSignals.sampledGoalQ, ...
                 candidate, p.skipPairs, p.maxIncrement, p.maxSteps, p.rrt);
     end
@@ -630,6 +658,7 @@ end
 %% Accept Validated Scenario
 
 LoggedSignals.obstacle = candidate;
+if normalizedInterface, acceptedClearances = candidateClearances; end
 
 if recordDiagnostics
     diag.candidateCodes(attempt) = 4;
@@ -673,8 +702,15 @@ break;
     if isfield(p,'linkClearanceObservations') && p.linkClearanceObservations
         % Reset may have changed q or the physical sphere. Initialize a fresh
         % cache for the final accepted state, including numerical replay resets.
-        [~,LoggedSignals.obstacleClearances] = collision.checkRobotCollision( ...
-            LoggedSignals.robot,LoggedSignals.q,LoggedSignals.obstacle,p.skipPairs);
+        if normalizedInterface
+            assert(~isempty(acceptedClearances), ...
+                'environment:ClearanceObservation','Missing accepted-pose validation distances.');
+            LoggedSignals.obstacleClearances = acceptedClearances;
+        else
+            % Preserve historical adapters' query path and raw observations.
+            [~,LoggedSignals.obstacleClearances] = collision.checkRobotCollision( ...
+                LoggedSignals.robot,LoggedSignals.q,LoggedSignals.obstacle,p.skipPairs);
+        end
         assert(all(~isnan(LoggedSignals.obstacleClearances)), ...
             'SAC:ClearanceObservation','Accepted reset pose has invalid obstacle distances.');
     end
@@ -686,6 +722,19 @@ break;
         obstaclePosition;
         LoggedSignals.obstacle.Radius
     ];
+    if normalizedInterface
+        % Keep this transform identical to stepFunction's standard encoding.
+        limits = p.jointLimits;
+        InitialObs(1:7) = 2 * (InitialObs(1:7)-limits(:,1)) ./ ...
+            (limits(:,2)-limits(:,1)) - 1;
+        InitialObs(8:10) = InitialObs(8:10) / 0.10;
+        InitialObs(11:13) = InitialObs(11:13) / 3.0;
+        InitialObs(14) = InitialObs(14) / 0.10;
+        InitialObs(15:21,1) = collision.normalizedPandaLinkClearances( ...
+            LoggedSignals.obstacleClearances,p.linkClearanceMapping);
+        assert(all(isfinite(InitialObs)), ...
+            'environment:ObservationFinite','Policy observations must be finite.');
+    end
     if recordStatus, status.success=true; end
 end
 

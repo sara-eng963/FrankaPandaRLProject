@@ -25,7 +25,7 @@ classdef C15TrainingControl < handle
         end
         function observe(self,evaluation,source,isPeriodic)
             report = evaluation.Primary;
-            assessment = environment.C15TrainingControl.assess(report);
+            assessment = sac.training.C15TrainingControl.assess(report);
             confirmed = evaluation.HasConfirmation && report.Repetitions==5;
             eligible = confirmed && assessment.Eligible;
             improved = eligible && assessment.P50ActiveRate>self.BestRate;

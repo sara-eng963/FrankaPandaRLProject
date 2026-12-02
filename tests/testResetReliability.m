@@ -121,7 +121,7 @@ function [template,evaluationSeed] = referenceTemplate(projectRoot,controls,seed
     streamGuard = onCleanup(@() RandStream.setGlobalStream(caller));
     RandStream.setGlobalStream(RandStream('mt19937ar','Seed',0));
     previousVisibility = get(groot,'DefaultFigureVisible');
-    previousFigures = findall(groot,'Type','figure','Name','Franka Panda - Ready Configuration');
+    previousFigures = findall(groot,'Type','figure','Name','Franka Panda - Robot Setup & FK');
     figureGuard = onCleanup(@() restoreSetupFigures(previousVisibility,previousFigures));
     set(groot,'DefaultFigureVisible','off');
     environmentDiagnosticOptions = struct('nEpisodes',1,'doVisualize',false, ...
@@ -135,7 +135,7 @@ end
 
 function restoreSetupFigures(visibility,previous)
     set(groot,'DefaultFigureVisible',visibility);
-    figures = findall(groot,'Type','figure','Name','Franka Panda - Ready Configuration');
+    figures = findall(groot,'Type','figure','Name','Franka Panda - Robot Setup & FK');
     for h = figures(:).'
         if ~any(h==previous), delete(h); end
     end
@@ -147,7 +147,7 @@ function [obs,state,retry,seconds] = requestReset(template,seed)
     RandStream.setGlobalStream(RandStream('mt19937ar','Seed',seed));
     resetTimer = tic;
     try
-        [obs,state,retry] = environment.resetEpisodeWithRetries(template);
+        [obs,state,retry] = environment.main.resetEpisodeWithRetries(template);
     catch exception
         if ~strcmp(exception.identifier,'environment:resetEpisodeWithRetries:Exhausted')
             rethrow(exception); % Invalid configuration or programming error.
@@ -188,13 +188,20 @@ end
 
 function verifyEpisode(obs,s,retry)
     p=s.params;
-    assert(isequal(size(obs),[14 1]) && all(isfinite(obs)));
+    assert(isequal(size(obs),[21 1]) && all(isfinite(obs)));
     assert(s.stepCount==0 && s.failureCode==0);
     assert(isequal(size(s.q),[1 9]) && all(isfinite(s.q)));
     assert(isequal(size(s.sampledGoalQ),[1 9]) && all(isfinite(s.sampledGoalQ)));
     assert(isequal(s.q(8:9),s.sampledGoalQ(8:9)));
-    assert(isequal(obs(1:7),s.q(1:7).') && isequal(obs(8:10),s.target-s.pEE));
-    assert(isequal(obs(11:13),s.obstacle.Pose(1:3,4)) && obs(14)==s.obstacle.Radius);
+    expectedJoints = 2*(s.q(1:7).'-p.jointLimits(:,1))./diff(p.jointLimits,1,2)-1;
+    assert(norm(obs(1:7)-expectedJoints)<1e-12 && norm(obs(8:10)-(s.target-s.pEE)/0.10)<1e-12);
+    assert(norm(obs(11:13)-s.obstacle.Pose(1:3,4)/3.0)<1e-12 && obs(14)==s.obstacle.Radius/0.10);
+    physical = collision.physicalBodyObstacleClearances(s.robot,s.q,s.obstacle);
+    assert(isequal(isinf(physical),isinf(s.obstacleClearances)) && ~any(isnan(physical)));
+    finite = isfinite(physical);
+    assert(all(abs(physical(finite)-s.obstacleClearances(finite))<1e-7));
+    expectedLinks = collision.normalizedPandaLinkClearances(physical,p.linkClearanceMapping);
+    assert(max(abs(obs(15:21)-expectedLinks))<1e-7);
     assert(isfinite(s.rrtRouteSteps) && s.rrtRouteSteps>0 && ...
         s.rrtRouteSteps==floor(s.rrtRouteSteps) && s.rrtRouteSteps<=p.maxSteps);
     assert(all(s.pEE>=p.workspaceBox(:,1) & s.pEE<=p.workspaceBox(:,2)));

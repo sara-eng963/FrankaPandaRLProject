@@ -32,7 +32,7 @@ classdef C16TrainingControl < handle
                 self.LastEvaluationCompletedEpisodes+self.EvaluationFrequency;
         end
         function [confirm,reason] = shouldConfirm(self,screen)
-            assessment = environment.C16TrainingControl.assess(screen,self.MonitoredReachingBenchmarks);
+            assessment = sac.training.C16TrainingControl.assess(screen,self.MonitoredReachingBenchmarks);
             promising = assessment.Eligible && assessment.ActiveRates(4)>=self.BestRate;
             potentialSuccess = assessment.ActiveRates(4)>=0.90;
             confirm = promising || potentialSuccess;
@@ -42,7 +42,7 @@ classdef C16TrainingControl < handle
         end
         function observe(self,evaluation,source,isPeriodic)
             report = evaluation.Primary;
-            assessment = environment.C16TrainingControl.assess(report,self.MonitoredReachingBenchmarks);
+            assessment = sac.training.C16TrainingControl.assess(report,self.MonitoredReachingBenchmarks);
             confirmed = evaluation.HasConfirmation && report.Repetitions==5;
             eligible = confirmed && assessment.Eligible;
             improved = eligible && assessment.ActiveRates(4)>self.BestRate;

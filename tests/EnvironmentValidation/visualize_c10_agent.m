@@ -6,8 +6,8 @@ close all;
 %% 1. Project setup
 root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
 
-addpath(root, fullfile(root,"Scripts"), ...
-    fullfile(root,"simulink"));
+addpath(root, fullfile(root,"Scripts"), fullfile(root,"Scripts","SAC"), ...
+    fullfile(root,"Scripts","Visualization"));
 
 %% 2. Load trained agent and configuration
 checkpointDir = fullfile(root,"Training_Results/SAC/C10");
@@ -33,7 +33,7 @@ for caseID = [1 2 3]
     state = base;
     state.target = T.targets(caseID,:).';
 
-    [rawObs,state] = environment.resetFunction(state);
+    [rawObs,state] = environment.main.resetFunction(state);
     obs = SAC_Environment("encode",rawObs,state);
 
     episodeReturn = 0;

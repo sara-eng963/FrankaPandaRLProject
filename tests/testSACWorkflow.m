@@ -1,9 +1,9 @@
 function report = testSACWorkflow()
 %TESTSACWORKFLOW Non-training SAC and protected-policy regression checks.
     root=fileparts(fileparts(mfilename('fullpath')));
-    addpath(root,fullfile(root,'Scripts'));
+    addpath(root,fullfile(root,'Scripts'),fullfile(root,'Scripts','SAC'));
     oldRng=rng; guard=onCleanup(@() rng(oldRng));
-    cfg=struct('goalX',[0.03 0.04],'goalY',[-0.0125 0.005],'goalZ',0);
+    cfg=struct('curriculum',5,'goalX',[0.03 0.04],'goalY',[-0.0125 0.005],'goalZ',0);
     [env,base]=SAC_Environment("build",cfg);
     validateEnvironment(env);
     ai=getActionInfo(env);
@@ -24,7 +24,7 @@ function report = testSACWorkflow()
     for i=1:numel(cases)
         state=cases{i}; a=actions(:,i);
         [o,r,d,s]=SAC_Environment("step",a,state);
-        [op,rp,dp,sp]=environment.stepFunction(a*0.01,state);
+        [op,rp,dp,sp]=environment.main.stepFunction(a*0.01,state);
         if sp.failureCode==0
             q=sp.q(1:7).'; lim=sp.params.jointLimits; w=sp.params.reward;
             nearest=min(q-lim(:,1),lim(:,2)-q);
@@ -65,7 +65,7 @@ function report = testSACWorkflow()
         % Compare actions at every visited state, including failure rollouts.
         for i=1:size(goals,1)
             s=base; s.target=base.pEE+goals(i,:).';
-            [obs,s]=environment.resetFunction(s);
+            [obs,s]=environment.main.resetFunction(s);
             for k=1:400
                 a=getAction(policy,{obs}); b=getAction(oldPolicy,{obs});
                 assert(isequaln(a,b),'Original/standardized deterministic action mismatch.');
@@ -73,8 +73,8 @@ function report = testSACWorkflow()
                 if done, break; end
             end
         end
-        if isfile(fullfile(root,'Scripts','evaluatePandaCurriculum.m'))
-            [rate,~,legacy]=evaluatePandaCurriculum(old.bestReachingAgent,[],[],base);
+        if isfile(fullfile(root,'+sac','+legacy','evaluatePandaCurriculum.m'))
+            [rate,~,legacy]=sac.legacy.evaluatePandaCurriculum(old.bestReachingAgent,[],[],base);
             assert(rate==1 && isequal(legacy.Success,baseline.baseline.local.Success));
             errorDifference=max(abs(legacy.FinalErrors-baseline.baseline.local.FinalErrors));
             fprintf('Historical/new evaluator maximum final-error difference: %.17g m\n',errorDifference);

@@ -9,7 +9,7 @@ function report = diagnoseExpertDemonstrations(base,env)
     scratch = rlReplayMemory(getObservationInfo(env),getActionInfo(env),base.params.maxSteps);
     for scenario = 1:N
         try
-            [sample,selection,attempts,suffix] = environment.samplePathGuidedScenario(base,0.50);
+            [sample,selection,attempts,suffix] = environment.curriculum.samplePathGuidedScenario(base,0.50);
         catch cause
             failure = MException('SAC:ExpertDiagnosticGeneration', ...
                 'Expert diagnostic seed %d failed at scenario %d/%d; no constraints relaxed.',seed,scenario,N);
@@ -17,7 +17,7 @@ function report = diagnoseExpertDemonstrations(base,env)
         end
         scene = struct('InitialQ',selection.InitialQ,'Target',sample.target, ...
             'ObstacleCenter',sample.obstacle.Pose(1:3,4).','ObstacleRadius',sample.obstacle.Radius);
-        [batch,statistics] = environment.executeExpertDemonstration(base,scene,suffix);
+        [batch,statistics] = sac.legacy.executeExpertDemonstration(base,scene,suffix);
         validateExperience(scratch,batch); % Public API; never append to an agent.
         statistics.Scenario = scenario;
         statistics.CandidateAttempts = attempts.CandidateAttempts;

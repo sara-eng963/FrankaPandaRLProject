@@ -26,7 +26,7 @@ classdef PathGuardedResumeControl < handle
             self.Tracker = tracker;
         end
         function observe(self,agent,pathTraining,source,isPeriodic)
-            assessment = environment.PathGuardedResumeControl.assess(pathTraining);
+            assessment = sac.legacy.PathGuardedResumeControl.assess(pathTraining);
             improved = assessment.Eligible && pathTraining.P50ActiveRate>self.BestRate;
             if improved
                 % Serialize the complete agent before replacing the protected
@@ -106,7 +106,7 @@ classdef PathGuardedResumeControl < handle
                 'LowRetention',[fixed<96 random<96 inactive<32]);
         end
         function eligible = isEligible(report)
-            result = environment.PathGuardedResumeControl.assess(report);
+            result = sac.legacy.PathGuardedResumeControl.assess(report);
             eligible = result.Eligible;
         end
     end

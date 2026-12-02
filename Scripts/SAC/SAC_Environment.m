@@ -105,7 +105,7 @@ function varargout = SAC_Environment(operation, varargin)
             if any(cfg.curriculum == [11 12 13])
             
                 originalParams = ...
-                    environment.configureScenarioParameters( ...
+                    environment.scenario.configureScenarioParameters( ...
                         base.robot,base.q(1:7),base.params);
             
                 base.startJointRanges = ...
@@ -210,16 +210,16 @@ function varargout = SAC_Environment(operation, varargin)
 
             if cfg.c12PathGuidedTraining
                 if cfg.c15Continuation
-                    base.pathTrainingTracker = environment.PathGuidedTrainingTracker( ...
+                    base.pathTrainingTracker = sac.training.PathGuidedTrainingTracker( ...
                         {'P25Active','P50Active','P25Inactive','P50Inactive', ...
                          'WorkspaceFixed','WorkspaceRandom'});
                 else
-                    base.pathTrainingTracker = environment.PathGuidedTrainingTracker();
+                    base.pathTrainingTracker = sac.training.PathGuidedTrainingTracker();
                 end
             end
             if cfg.c12ExpertDemonstrations && cfg.mode=="train"
                 assert(cfg.c12PathGuardedResume,'Expert training requires the guarded P50 protocol.');
-                base.expertCoordinator = environment.ExpertDemonstrationCoordinator();
+                base.expertCoordinator = sac.legacy.ExpertDemonstrationCoordinator();
             end
             resetCfg = cfg;
             if isfield(resetCfg,'c12PathValidationBank')
@@ -253,8 +253,8 @@ end
 function base = robotTemplate()
 %ROBOTTEMPLATE Build the fixed ready-state template for nearby reaching.
 % The sphere is intentionally distant: obstacle avoidance is not yet trained.
-    root = fileparts(fileparts(mfilename('fullpath')));
-    addpath(root);
+    root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
+    addpath(root,fullfile(root,'Scripts'),fullfile(root,'Scripts','SAC'));
 
     robotSetupVisualize = false; %#ok<NASGU> Used by robot_setup script.
     run(fullfile(root, 'Scripts', 'robot_setup.m'));
@@ -316,7 +316,7 @@ function [obs, state] = nearbyReset(base, cfg)
                 if ~activeObstacle, category="P50Inactive"; end
             end
             % RRT provides the scenario/start only, never a training action.
-            [sample,selection] = environment.samplePathGuidedScenario(base,fraction);
+            [sample,selection] = environment.curriculum.samplePathGuidedScenario(base,fraction);
             state.q = selection.InitialQ;
             state.target = sample.target;
             state.obstacle = sample.obstacle;
@@ -334,7 +334,7 @@ function [obs, state] = nearbyReset(base, cfg)
                 state.params.maxResetAttempts = base.maxResetAttempts;
             end
         end
-        [obs,state] = environment.resetFunction(state);
+        [obs,state] = environment.main.resetFunction(state);
         obs = encodeObservation(obs,state);
         state.pathTrainingEpisodeID = base.pathTrainingTracker.startEpisode( ...
             activeObstacle,fraction,norm(state.target-state.pEE),category);
@@ -350,7 +350,7 @@ function [obs, state] = nearbyReset(base, cfg)
             if ~activeObstacle, category="P25Inactive"; end
             % Same feasible P25 generator for active and matched inactive cases.
             % Request only task/start outputs; no trajectory or expert actions.
-            [sample,selection] = environment.samplePathGuidedScenario(base,0.25);
+            [sample,selection] = environment.curriculum.samplePathGuidedScenario(base,0.25);
             state.q = selection.InitialQ;
             state.target = sample.target;
             state.obstacle = sample.obstacle;
@@ -371,7 +371,7 @@ function [obs, state] = nearbyReset(base, cfg)
                 state.params.maxResetAttempts = base.maxResetAttempts;
             end
         end
-        [obs,state] = environment.resetFunction(state);
+        [obs,state] = environment.main.resetFunction(state);
         obs = encodeObservation(obs,state);
         state.pathTrainingEpisodeID = base.pathTrainingTracker.startEpisode( ...
             activeObstacle,fraction,norm(state.target-state.pEE),category);
@@ -399,7 +399,7 @@ function [obs, state] = nearbyReset(base, cfg)
             box = base.params.workspaceBox;
             state.target = box(:,1) + ...
                 rand(3,1).*diff(box,1,2);
-            [obs,state] = environment.resetFunction(state);
+            [obs,state] = environment.main.resetFunction(state);
         else
             activeObstacle = true;
             if ~guarded, category="PathActive"; end
@@ -408,12 +408,12 @@ function [obs, state] = nearbyReset(base, cfg)
                 sampleBase = base;
                 if isfield(sampleBase,'expertCoordinator'), sampleBase=rmfield(sampleBase,'expertCoordinator'); end
                 if expert && base.expertCoordinator.isEnabled() && category=="P50Active"
-                    [sample,selection,~,expertSuffix] = environment.samplePathGuidedScenario( ...
+                    [sample,selection,~,expertSuffix] = environment.curriculum.samplePathGuidedScenario( ...
                         sampleBase,cfg.c12PathRemainingFraction);
                     expertScene = struct('InitialQ',selection.InitialQ,'Target',sample.target, ...
                         'ObstacleCenter',sample.obstacle.Pose(1:3,4).','ObstacleRadius',sample.obstacle.Radius);
                 else
-                    [sample,selection] = environment.samplePathGuidedScenario( ...
+                    [sample,selection] = environment.curriculum.samplePathGuidedScenario( ...
                         sampleBase,cfg.c12PathRemainingFraction);
                 end
                 % Transfer only the selected initial state and physical task.
@@ -428,17 +428,17 @@ function [obs, state] = nearbyReset(base, cfg)
                     activeObstacle = false;
                 end
                 state.params = base.params;
-                [obs,state] = environment.resetFunction(state);
+                [obs,state] = environment.main.resetFunction(state);
             else
                 state.params = base.scenarioParams;
-                [obs,state] = environment.resetEpisodeWithRetries(state);
+                [obs,state] = environment.main.resetEpisodeWithRetries(state);
             end
             if isfield(cfg,'c12ReverseCurriculum') && cfg.c12ReverseCurriculum
                 distanceRange = [0.03 0.06];
                 if isfield(cfg,'c12ReverseDistanceRange')
                     distanceRange = cfg.c12ReverseDistanceRange;
                 end
-                [obs,state] = environment.reverseCurriculumStart(state,distanceRange);
+                [obs,state] = sac.legacy.reverseCurriculumStart(state,distanceRange);
             end
         end
 
@@ -479,7 +479,7 @@ function [obs, state] = nearbyReset(base, cfg)
         end
     
         % Original environment handles valid start sampling.
-        [obs,state] = environment.resetFunction(state);
+        [obs,state] = environment.main.resetFunction(state);
     
         % Preserve C09/C10 observation encoding.
         obs = encodeObservation(obs,state);
@@ -510,7 +510,7 @@ function [obs, state] = nearbyReset(base, cfg)
     
         end
     
-        [obs,state] = environment.resetFunction(state);
+        [obs,state] = environment.main.resetFunction(state);
         obs = encodeObservation(obs,state);
     
         return;
@@ -537,7 +537,7 @@ function [obs, state] = nearbyReset(base, cfg)
     
         state.target = base.pEE + [x;y;z];
     
-        [obs,state] = environment.resetFunction(state);
+        [obs,state] = environment.main.resetFunction(state);
         obs = encodeObservation(obs,state);
     
         return;
@@ -583,7 +583,7 @@ function [obs, state] = nearbyReset(base, cfg)
 
     state.target = base.pEE + [x; y; cfg.goalZ];
 
-    [obs, state] = environment.resetFunction(state);
+    [obs, state] = environment.main.resetFunction(state);
 end
 
 
@@ -601,7 +601,7 @@ function [obs, reward, done, state] = normalizedStep(action, state)
 
     recordTraining = isfield(state,'pathTrainingEpisodeID') && state.pathTrainingEpisodeID>0;
     if recordTraining, state.pathTrainingTracker.assertCanStep(); end
-    [obs, reward, done, state] = environment.stepFunction( ...
+    [obs, reward, done, state] = environment.main.stepFunction( ...
         action(:) .* scale(:), state);
     obs = encodeObservation(obs,state);
 

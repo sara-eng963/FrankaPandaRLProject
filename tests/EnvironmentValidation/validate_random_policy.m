@@ -6,15 +6,14 @@ close all;
 %% 1. Create the main environment
 projectRoot = fileparts(fileparts(fileparts(mfilename('fullpath'))));
 
+rng(42, 'twister'); % Seed before constructor validation.
 environmentMode = "training";
 run(fullfile(projectRoot, "Scripts", "create_rl_environment.m"));
 
 %% 2. Test configuration
-rng(42, 'twister');
-
 numEpisodes = 30;
-maxSteps = 400;
-successTolerance = 0.02;
+maxSteps = initialState.params.maxSteps;
+successTolerance = initialState.params.positionTolerance;
 
 actionSpec = getActionInfo(env);
 

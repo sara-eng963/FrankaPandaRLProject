@@ -56,9 +56,9 @@ function [InitialObs, LoggedSignals, retryDiagnostics, verifiedTrajectory] = res
         % Never pass the previous attempt's partially generated state back in.
         if captureTrajectory
             [InitialObs, LoggedSignals, status, verifiedTrajectory] = ...
-                environment.resetFunction(template);
+                environment.main.resetFunction(template);
         else
-            [InitialObs, LoggedSignals, status] = environment.resetFunction(template);
+            [InitialObs, LoggedSignals, status] = environment.main.resetFunction(template);
         end
         assert(status.obstacleSamplingMode=="" || status.obstacleSamplingMode==selectedMode, ...
             'environment:resetEpisodeWithRetries:InvalidStatus', ...

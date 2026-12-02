@@ -14,7 +14,7 @@ initial = env.Info;
 
 %% 2. Construct deterministic actions
 positiveAction = zeros(7,1);
-positiveAction(1) = 0.01;
+positiveAction(1) = 1; % Normalized: 0.01 rad per step.
 
 negativeAction = -positiveAction;
 
@@ -27,7 +27,7 @@ probe.target = probe.pEE + 10;
 
 for k = 1:20
     [~, ~, done, probe] = ...
-        environment.stepFunction(positiveAction, probe);
+        environment.main.stepFunction(positiveAction, probe);
 
     assert(~done, 'Target construction failed.');
 end
@@ -37,8 +37,8 @@ initial.target = reshape(probe.pEE, size(initial.target));
 assert(norm(initial.target(:) - initial.pEE(:)) > 0.02);
 
 %% 4. Execute both sequences
-successCase = runSequence(initial, positiveAction, 400);
-failureCase = runSequence(initial, negativeAction, 400);
+successCase = runSequence(initial, positiveAction, initial.params.maxSteps);
+failureCase = runSequence(initial, negativeAction, initial.params.maxSteps);
 
 assert(successCase.Done(end) && successCase.FailureCode == 0);
 assert(failureCase.Done(end) && ...
@@ -85,7 +85,7 @@ function result = runSequence(info, action, maxSteps)
     for k = 1:maxSteps
 
         [~, reward, done, info] = ...
-            environment.stepFunction(action, info);
+            environment.main.stepFunction(action, info);
 
         result.Reward(k) = reward;
         result.Done(k) = done;
