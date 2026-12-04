@@ -5,6 +5,7 @@
 %
 % Default: environmentMode = "diagnostic" (the original fixed interface fixture).
 % Set environmentMode = "training" before running for randomized resets.
+% Both modes expose 21 normalized observations and seven actions in [-1,1].
 
 %% 1. Robot and Project Setup
 
@@ -34,14 +35,25 @@ envParams.maxSteps = cfg.maxSteps;
 envParams.positionTolerance = cfg.posTol;
 envParams.workspaceBox = cfg.box;
 
-% Initial reward weights — subject to tuning
-envParams.reward.progress = 1;
+% Explicit interface ownership: legacy adapters omit this flag and retain
+% physical actions/raw observations and their own joint-limit shaping.
+envParams.normalizedInterface = true;
+envParams.linkClearanceObservations = true;
+envParams.linkClearanceMapping = collision.pandaLinkClearanceMap( ...
+    robot,qReference,skipPairs);
+
+% Validated progress, terminal and physical-proximity reward coefficients.
+envParams.reward.progress = 20;
 envParams.reward.step = 0.01;
 envParams.reward.success = 10;
 envParams.reward.failure = 10;
+envParams.reward.jointLimitWeight = 0.02;
+envParams.reward.jointLimitMarginRad = 0.20;
+envParams.reward.obstacleWeight = 0.10;
+envParams.reward.obstacleSafetyDistance = 0.05;
 
 if environmentMode=="training"
-    envParams = environment.configureScenarioParameters(robot,qReady,envParams);
+    envParams = environment.scenario.configureScenarioParameters(robot,qReady,envParams);
     envParams.obstacleSamplingMode = "mixed";
     envParams.armSamplingProbability = 0.5;
     envParams.maxScenarioAttempts = 10;
@@ -68,28 +80,29 @@ initialState.failureCode = 0;
 
 %% 4. RL Interface Specifications
 
-% Observation: joints, target error, obstacle center, radius
-obsInfo = rlNumericSpec([14 1]);
+% Normalized joints, target error, sphere geometry and seven link clearances.
+% Cartesian scaling does not clip features to [-1,1].
+obsInfo = rlNumericSpec([21 1]);
 obsInfo.Name = "PandaObservations";
 
-% Action: seven bounded joint increments [rad]
+% Action: seven normalized increments; stepFunction scales by maxIncrement.
 actInfo = rlNumericSpec([7 1]);
-actInfo.Name = "JointIncrements";
-actInfo.LowerLimit = -cfg.maxIncrement * ones(7,1);
-actInfo.UpperLimit =  cfg.maxIncrement * ones(7,1);
+actInfo.Name = "NormalizedJointIncrements";
+actInfo.LowerLimit = -ones(7,1);
+actInfo.UpperLimit =  ones(7,1);
 
 %% 5. Construct Environment
 
 if environmentMode=="training"
-    resetFcn = @() environment.resetEpisodeWithRetries(initialState);
+    resetFcn = @() environment.main.resetEpisodeWithRetries(initialState);
 else
-    resetFcn = @() environment.resetFunction(initialState);
+    resetFcn = @() environment.main.resetFunction(initialState);
 end
 % rlFunctionEnv obtains the accepted state from reset's second output (Info).
 % Its constructor validates the interface, including an initial reset/step.
 env = rlFunctionEnv( ...
     obsInfo, actInfo, ...
-    @environment.stepFunction, ...
+    @environment.main.stepFunction, ...
     resetFcn);
 
 disp("Panda RL environment created ("+environmentMode+").");

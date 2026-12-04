@@ -1,5 +1,5 @@
 
-function [isFeasible, routeSteps, stats] = checkScenarioFeasibility( ...
+function [isFeasible, routeSteps, stats, verifiedTrajectory] = checkScenarioFeasibility( ...
     robot, qStart, qGoal, obstacle, skipPairs, ...
     maxIncrement, maxSteps, opts)
 %CHECKSCENARIOFEASIBILITY Validate an obstacle-avoidance scenario.
@@ -16,9 +16,15 @@ function [isFeasible, routeSteps, stats] = checkScenarioFeasibility( ...
 %                NaN if validation failed
 %   stats      - Optional setup, planning and verification times (seconds),
 %                and full-arm collisionChecks during post-planning verification
+%   verifiedTrajectory - Optional (routeSteps+1)-by-9 numerical configurations:
+%                original start, then every verified executable subdivision,
+%                ending at the fixed-gripper goal. Empty on ANY failure.
+%                Scenario diagnostics only; never policy inputs/demonstrations.
 
     isFeasible = false;
     routeSteps = NaN;
+    verifiedTrajectory = [];
+    captureTrajectory = nargout >= 4;
     recordStats = nargout >= 3;
     if recordStats
         stats = struct('setupSeconds', 0, 'planningSeconds', 0, ...
@@ -30,6 +36,19 @@ function [isFeasible, routeSteps, stats] = checkScenarioFeasibility( ...
 
     assert(isequal(qStart(8:9), qGoal(8:9)), ...
         "Gripper positions must remain fixed.");
+    if captureTrajectory
+        validateattributes(qStart,{'double'},{'size',[1 9],'real','finite'});
+        validateattributes(qGoal,{'double'},{'size',[1 9],'real','finite'});
+        validateattributes(maxIncrement,{'double'},{'scalar','real','finite','positive'});
+        validateattributes(maxSteps,{'double'},{'scalar','integer','finite','positive'});
+        % Build locally; never expose a prefix of an unsuccessfully verified path.
+        trajectory = zeros(maxSteps+1,9);
+        trajectory(1,:) = qStart;
+        stats.collisionChecks = stats.collisionChecks+1;
+        if collision.checkRobotCollision(robot,qStart,obstacle,skipPairs)
+            return;
+        end
+    end
 
     %% 1. Create planner for the current obstacle
 
@@ -70,6 +89,17 @@ function [isFeasible, routeSteps, stats] = checkScenarioFeasibility( ...
         verificationTimer = tic;
     end
     path(:, 8:9) = repmat(qStart(8:9), size(path, 1), 1);
+    if captureTrajectory && (any(~isfinite(path(:))) || ...
+            norm(path(1,:)-qStart,Inf)>1e-10 || norm(path(end,:)-qGoal,Inf)>1e-10)
+        stats.verificationSeconds = toc(verificationTimer);
+        return;
+    end
+    if captureTrajectory
+        % Anchor subdivisions at the exact requested endpoints after checking
+        % planner agreement, including possible floating-point differences.
+        path(1,:) = qStart;
+        path(end,:) = qGoal;
+    end
 
     %% 4. Validate executable joint increments
 
@@ -110,6 +140,9 @@ function [isFeasible, routeSteps, stats] = checkScenarioFeasibility( ...
                 end
                 return;
             end
+            if captureTrajectory
+                trajectory(totalSteps-nSteps+k+1,:) = qTest;
+            end
         end
     end
 
@@ -120,4 +153,7 @@ function [isFeasible, routeSteps, stats] = checkScenarioFeasibility( ...
     end
     isFeasible = true;
     routeSteps = totalSteps;
+    if captureTrajectory
+        verifiedTrajectory = trajectory(1:totalSteps+1,:);
+    end
 end

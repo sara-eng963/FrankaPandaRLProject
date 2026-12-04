@@ -6,7 +6,7 @@ function [targetXYZ,qGoal,info] = sampleGoalConfiguration(robot,eeFrame,qStart,p
 % ikMaxInitialGuesses, ikPositionTolerance. maxTargetDistance is optional.
 % Solver iteration/time limits belong to p.ikSolver.SolverParameters.
 %
-% Each target is drawn uniformly from workspaceBox, then distance-filtered.
+% Targets use optional targetSamplingBox (default workspaceBox), then distance filtering.
 % First IK guess is qStart; subsequent guesses sample the physical arm limits.
 % Orientation weights are ZERO. Restored fixed fingers and every IK result
 % are checked with FK, actual position error, bounds and exact collisions.
@@ -25,6 +25,14 @@ function [targetXYZ,qGoal,info] = sampleGoalConfiguration(robot,eeFrame,qStart,p
     box = p.workspaceBox;
     limits = p.jointLimits;
     validateattributes(box,{'double'},{'size',[3 2],'finite'});
+    samplingBox = box;
+    if isfield(p,'targetSamplingBox')
+        samplingBox = p.targetSamplingBox;
+        validateattributes(samplingBox,{'double'},{'size',[3 2],'real','finite'});
+        assert(all(samplingBox(:,1) < samplingBox(:,2)) && ...
+            all(samplingBox(:,1) >= box(:,1)) && all(samplingBox(:,2) <= box(:,2)), ...
+            'Target sampling box must lie inside the original workspace.');
+    end
     validateattributes(limits,{'double'},{'size',[7 2],'finite'});
     validateattributes(p.maxTargetAttempts,{'double'},{'scalar','integer','positive'});
     validateattributes(p.ikMaxInitialGuesses,{'double'},{'scalar','integer','positive'});
@@ -61,7 +69,7 @@ function [targetXYZ,qGoal,info] = sampleGoalConfiguration(robot,eeFrame,qStart,p
     targetXYZ = []; qGoal = [];
     for attempt = 1:p.maxTargetAttempts
         info.targetAttempts = attempt;
-        xyz = box(:,1)+rand(3,1).*diff(box,1,2);
+        xyz = samplingBox(:,1)+rand(3,1).*diff(samplingBox,1,2);
         distance = norm(xyz-pStart);
         if distance<p.minTargetDistance || distance>maxDistance
             info.distanceRejects = info.distanceRejects+1;

@@ -10,3 +10,7 @@ codegen/
 
 # Temporary files
 *.tmp
+
+# Bulk research artifacts (small benchmark fixtures may be tracked elsewhere)
+/Training Results/
+/Training_Results/

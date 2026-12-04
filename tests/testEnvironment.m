@@ -41,7 +41,7 @@ assert(cfg.evalSeed<diagnosticSeed || cfg.evalSeed>diagnosticSeed+nEpisodes-1, .
     'Diagnostic seed range must exclude the reserved evaluation seed.');
 obs = reset(env);
 [nextObs,reward,done,info] = step(env,zeros(7,1));
-assert(isequal(size(obs),[14 1]) && isequal(size(nextObs),[14 1]) && ...
+assert(isequal(size(obs),[21 1]) && isequal(size(nextObs),[21 1]) && ...
     isfinite(reward) && ~done && info.stepCount==1);
 assert(cfg.maxSteps==400 && cfg.maxIncrement==0.01);
 assert(isfinite(targetDistanceRange(1)) && targetDistanceRange(1)>cfg.posTol && ...
@@ -51,7 +51,7 @@ disp('PASS: RL reset/step interface.');
 %% Original joint-space starts; Cartesian-first goals with a reusable solver.
 p = initialState.params;
 p.workspaceBox = cfg.box;
-p = environment.configureScenarioParameters(robot,qReady,p,controls);
+p = environment.scenario.configureScenarioParameters(robot,qReady,p,controls);
 p.recordScenarioDiagnostics = true;
 scenarioState = initialState;
 scenarioState.params = p;
@@ -228,7 +228,7 @@ function [obs,s,elapsed] = runReset(state,seed)
     guard = onCleanup(@() RandStream.setGlobalStream(callerStream));
     RandStream.setGlobalStream(RandStream('mt19937ar','Seed',seed));
     timer = tic;
-    [obs,s] = environment.resetFunction(state);
+    [obs,s] = environment.main.resetFunction(state);
     elapsed = toc(timer);
 end
 
@@ -276,13 +276,19 @@ function verifyReset(obs,s,cfg)
         assert(isempty(obs) && ismember(d.failureStage,["start","target","obstacle"]));
         return;
     end
-    assert(isequal(size(obs),[14 1]) && all(isfinite(obs)));
+    assert(isequal(size(obs),[21 1]) && all(isfinite(obs)));
     assert(all(s.pEE>=cfg.box(:,1) & s.pEE<=cfg.box(:,2)));
     assert(all(s.target>=cfg.box(:,1) & s.target<=cfg.box(:,2)));
-    assert(norm(obs(1:7)-s.q(1:7).')<1e-12);
-    assert(norm(obs(8:10)-(s.target-s.pEE))<1e-12);
+    assert(norm(obs(1:7)-(2*(s.q(1:7).'-p.jointLimits(:,1))./diff(p.jointLimits,1,2)-1))<1e-12);
+    assert(norm(obs(8:10)-(s.target-s.pEE)/0.10)<1e-12);
     center=s.obstacle.Pose(1:3,4); radius=s.obstacle.Radius;
-    assert(norm(obs(11:13)-center)<1e-12 && abs(obs(14)-radius)<1e-12);
+    assert(norm(obs(11:13)-center/3.0)<1e-12 && abs(obs(14)-radius/0.10)<1e-12);
+    physical = collision.physicalBodyObstacleClearances(s.robot,s.q,s.obstacle);
+    assert(isequal(isinf(physical),isinf(s.obstacleClearances)) && ~any(isnan(physical)));
+    finite = isfinite(physical);
+    assert(all(abs(physical(finite)-s.obstacleClearances(finite))<1e-7));
+    expectedLinks = collision.normalizedPandaLinkClearances(physical,p.linkClearanceMapping);
+    assert(max(abs(obs(15:21)-expectedLinks))<1e-7);
     assert(radius>=p.obstacleRadiusRange(1) && ...
         radius<=p.obstacleRadiusRange(2) && radius==d.obstacleRadius);
     assert(all(center-radius>=cfg.box(:,1)-1e-10) && ...

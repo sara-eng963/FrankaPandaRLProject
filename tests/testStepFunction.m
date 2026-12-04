@@ -1,5 +1,6 @@
-%% RL Step Function Tests
-% Validates kinematic state transitions and failure handling.
+%% Legacy RL Step Function Tests
+% Explicit physical-action/raw-14 contract retained for historical adapters.
+% Standard normalized-21 behavior is covered by testTrainingEnvironment.m.
 
 %% 1. Initialize Robot
 projectRoot = fileparts(fileparts(mfilename("fullpath")));
@@ -53,7 +54,7 @@ state.failureCode = 0;
 %% Test 1: Zero Action
 
 [obs, reward, done, next] = ...
-    environment.stepFunction(zeros(7,1), state);
+    environment.main.stepFunction(zeros(7,1), state);
 
 assert(isequal(next.q, state.q));
 assert(~done);
@@ -69,7 +70,7 @@ action = zeros(7,1);
 action(1) = deg2rad(0.1);
 
 [~, ~, done, next] = ...
-    environment.stepFunction(action, state);
+    environment.main.stepFunction(action, state);
 
 assert(~done);
 assert(next.failureCode == 0);
@@ -96,7 +97,7 @@ action = zeros(7,1);
 action(1) = deg2rad(0.5);
 
 [~, ~, done, next] = ...
-    environment.stepFunction(action, nearLimit);
+    environment.main.stepFunction(action, nearLimit);
 
 assert(done);
 assert(next.failureCode == 2);
@@ -113,7 +114,7 @@ collisionState.obstacle = collisionSphere(2.0);
 collisionState.obstacle.Pose = eye(4);
 
 [~, ~, done, next] = ...
-    environment.stepFunction(zeros(7,1), collisionState);
+    environment.main.stepFunction(zeros(7,1), collisionState);
 
 assert(done);
 assert(next.failureCode == 3);
@@ -127,7 +128,7 @@ successState = state;
 successState.target = state.pEE;
 
 [~, reward, done, next] = ...
-    environment.stepFunction(zeros(7,1), successState);
+    environment.main.stepFunction(zeros(7,1), successState);
 
 assert(done, "Success must terminate the episode.");
 assert(next.failureCode == 0);
@@ -143,7 +144,7 @@ timeoutState = state;
 timeoutState.stepCount = envParams.maxSteps - 1;
 
 [~, reward, done, next] = ...
-    environment.stepFunction(zeros(7,1), timeoutState);
+    environment.main.stepFunction(zeros(7,1), timeoutState);
 
 assert(done, "Timeout must terminate the episode.");
 assert(next.failureCode == 4);
@@ -190,7 +191,7 @@ assert(collision.checkRobotCollision( ...
 
 % Execute the action
 [~, ~, done, next] = ...
-    environment.stepFunction(action, collisionState);
+    environment.main.stepFunction(action, collisionState);
 
 % Verify collision failure and state rejection
 assert(done);
@@ -212,7 +213,7 @@ initialState.pEE = [NaN; NaN; NaN];
 
 % Reset
 [obs, resetState] = ...
-    environment.resetFunction(initialState);
+    environment.main.resetFunction(initialState);
 
 % Verify episode state
 assert(resetState.stepCount == 0);
@@ -239,7 +240,7 @@ invalidState.q(1) = jointLimits(1,2) + 0.01;
 rejected = false;
 
 try
-    environment.resetFunction(invalidState);
+    environment.main.resetFunction(invalidState);
 catch ME
     rejected = contains(ME.message, "joint limits");
 end
@@ -261,7 +262,7 @@ invalidState.obstacle.Pose = eye(4);
 rejected = false;
 
 try
-    environment.resetFunction(invalidState);
+    environment.main.resetFunction(invalidState);
 catch ME
     rejected = contains(ME.message, "colliding");
 end
@@ -291,11 +292,11 @@ previousRng = rng;
 
 % First reset
 rng(42, "twister");
-[obs1, reset1] = environment.resetFunction(randomState);
+[obs1, reset1] = environment.main.resetFunction(randomState);
 
 % Repeat with the same seed
 rng(42, "twister");
-[obs2, reset2] = environment.resetFunction(randomState);
+[obs2, reset2] = environment.main.resetFunction(randomState);
 
 % Restore original generator state
 rng(previousRng);
@@ -333,7 +334,7 @@ previousRng = rng;
 rng(123, "twister");
 
 for k = 1:nResets
-    [~, resetState] = environment.resetFunction(randomState);
+    [~, resetState] = environment.main.resetFunction(randomState);
 
     % Record sampled joint angles
     qSamples(k,:) = resetState.q(1:7);
@@ -368,7 +369,7 @@ invalidState.params.maxResetAttempts = 3;
 rejected = false;
 
 try
-    environment.resetFunction(invalidState);
+    environment.main.resetFunction(invalidState);
 catch ME
     if contains(ME.message, ...
             "no valid start within attempt limit")
@@ -412,7 +413,7 @@ targets = zeros(3, nResets);
 
 for k = 1:nResets
     [obs, resetState] = ...
-        environment.resetFunction(targetState);
+        environment.main.resetFunction(targetState);
 
     targets(:,k) = resetState.target;
 
@@ -435,7 +436,7 @@ assert(any(variation > 1e-6), ...
 % Verify reproducibility
 rng(42, "twister");
 [obsRepeat, stateRepeat] = ...
-    environment.resetFunction(targetState);
+    environment.main.resetFunction(targetState);
 
 assert(isequal(targets(:,1), stateRepeat.target));
 
@@ -457,10 +458,10 @@ obstacleState.params.maxObstacleAttempts = 100;
 previousRng = rng;
 
 rng(44, "twister");
-[obs1, reset1] = environment.resetFunction(obstacleState);
+[obs1, reset1] = environment.main.resetFunction(obstacleState);
 
 rng(44, "twister");
-[obs2, reset2] = environment.resetFunction(obstacleState);
+[obs2, reset2] = environment.main.resetFunction(obstacleState);
 
 rng(previousRng);
 
@@ -505,7 +506,7 @@ tic;
 
 for k = 1:nEpisodes
 
-    [obs, s] = environment.resetFunction(obstacleState);
+    [obs, s] = environment.main.resetFunction(obstacleState);
 
     % Check initial collision safety
     assert(~collision.checkRobotCollision( ...
@@ -568,7 +569,7 @@ assert(~collision.checkRobotCollision( ...
 rejected = false;
 
 try
-    environment.resetFunction(staleState);
+    environment.main.resetFunction(staleState);
 catch ME
     if contains(ME.message, ...
             "no valid target within attempt limit")
@@ -600,10 +601,10 @@ scenarioB.obstacle = placeholder;
 savedRng = rng;
 
 rng(909, "twister");
-[obsA, ~] = environment.resetFunction(scenarioA);
+[obsA, ~] = environment.main.resetFunction(scenarioA);
 
 rng(909, "twister");
-[obsB, ~] = environment.resetFunction(scenarioB);
+[obsB, ~] = environment.main.resetFunction(scenarioB);
 
 rng(savedRng);
 
@@ -620,7 +621,7 @@ workspaceState = state;
 workspaceState.params.workspaceBox = cfg.box;
 
 % Valid start and target must be accepted.
-[obs, s] = environment.resetFunction(workspaceState);
+[obs, s] = environment.main.resetFunction(workspaceState);
 
 assert(all(s.pEE >= cfg.box(:,1) & ...
            s.pEE <= cfg.box(:,2)));
@@ -636,7 +637,7 @@ invalidStart.params.workspaceBox(1,1) = s.pEE(1) + 0.01;
 
 rejected = false;
 try
-    environment.resetFunction(invalidStart);
+    environment.main.resetFunction(invalidStart);
 catch ME
     if contains(ME.message, "Initial position is outside")
         rejected = true;
@@ -653,7 +654,7 @@ invalidTarget.target(1) = cfg.box(1,2) + 0.05;
 
 rejected = false;
 try
-    environment.resetFunction(invalidTarget);
+    environment.main.resetFunction(invalidTarget);
 catch ME
     if contains(ME.message, "Target position is outside")
         rejected = true;
@@ -701,7 +702,7 @@ invalidStart.params.maxResetAttempts = 5;
 
 rejected = false;
 try
-    environment.resetFunction(invalidStart);
+    environment.main.resetFunction(invalidStart);
 catch ME
     rejected = contains(ME.message, ...
         "no valid start within attempt limit");
@@ -718,7 +719,7 @@ invalidGoal.params.minTargetDistance = 2;
 
 rejected = false;
 try
-    environment.resetFunction(invalidGoal);
+    environment.main.resetFunction(invalidGoal);
 catch ME
     rejected = contains(ME.message, ...
         "no valid target within attempt limit");
@@ -741,7 +742,7 @@ validState.params.maxTargetAttempts = 50;
 validState.params.minTargetDistance = 0.03;
 
 for k = 1:10
-    [~, s] = environment.resetFunction(validState);
+    [~, s] = environment.main.resetFunction(validState);
 
     assert(all(s.pEE >= cfg.box(:,1) & ...
                s.pEE <= cfg.box(:,2)));
@@ -760,10 +761,10 @@ diagnosticState = obstacleState;
 diagnosticState.params.recordScenarioDiagnostics = true;
 savedRng = rng;
 rng(44, "twister");
-[regularObs, regularReset] = environment.resetFunction(obstacleState);
+[regularObs, regularReset] = environment.main.resetFunction(obstacleState);
 regularRng = rng;
 rng(44, "twister");
-[diagnosticObs, diagnosticReset] = environment.resetFunction(diagnosticState);
+[diagnosticObs, diagnosticReset] = environment.main.resetFunction(diagnosticState);
 diagnosticRng = rng;
 rng(savedRng);
 
@@ -792,7 +793,7 @@ failedDiagnostic.params.obstacleOffsetRange = [0.02 0.08];
 failedDiagnostic.params.maxObstacleAttempts = 3;
 failedDiagnostic.params.recordScenarioDiagnostics = true;
 
-[failedObs,failedState] = environment.resetFunction(failedDiagnostic);
+[failedObs,failedState] = environment.main.resetFunction(failedDiagnostic);
 failureDiag = failedState.scenarioDiagnostics;
 assert(isempty(failedObs) && ~failureDiag.success && ...
        failureDiag.failureStage == "obstacle" && ...
@@ -807,7 +808,7 @@ ordinaryFailure.params = rmfield(failedDiagnostic.params, ...
     "recordScenarioDiagnostics");
 caughtExhaustion = false;
 try
-    environment.resetFunction(ordinaryFailure);
+    environment.main.resetFunction(ordinaryFailure);
 catch ME
     caughtExhaustion = contains(ME.message, ...
         "no valid obstacle within attempt limit");
@@ -815,3 +816,57 @@ end
 assert(caughtExhaustion, ...
     "Ordinary RL reset must still throw on obstacle exhaustion.");
 disp("PASS: Failed reset diagnostics retained without changing RL errors.");
+
+%% Test 23: Self-Collision Termination
+
+selfState = state;
+
+% Keep the external obstacle far away
+selfState.obstacle = collisionSphere(0.05);
+selfState.obstacle.Pose = trvec2tform([3 3 3]);
+
+% Find a self-colliding configuration
+previousRng = rng;
+rng(42, "twister");
+
+found = false;
+
+for k = 1:1000
+
+    q = state.q;
+
+    q(1:7) = jointLimits(:,1).' + ...
+        rand(1,7) .* diff(jointLimits,1,2).';
+
+    if checkCollision(robot, q, ...
+            "SkippedSelfCollisions", skipPairs)
+
+        found = true;
+        break;
+    end
+end
+
+rng(previousRng);
+assert(found, "No self-colliding configuration found.");
+
+% Configure the diagnostic state
+selfState.q = q;
+
+T = kinematics.forwardKinematics(robot, q, eeFrame);
+selfState.pEE = T(1:3,4);
+
+% Execute the step function
+[~, reward, done, next] = ...
+    environment.main.stepFunction(zeros(7,1), selfState);
+
+% Validate termination behavior
+assert(done);
+assert(next.failureCode == 3);
+assert(reward == -selfState.params.reward.failure);
+assert(isequal(next.q, selfState.q));
+
+fprintf("Reward: %.2f\n", reward);
+fprintf("IsDone: %d\n", done);
+fprintf("Failure code: %d\n", next.failureCode);
+
+disp("PASS: Self-collision terminates episode.");

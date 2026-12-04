@@ -1,0 +1,172 @@
+# Franka Panda RL
+
+## Project Overview
+
+Autonomous reaching and obstacle avoidance with reinforcement learning on a
+seven-DoF Franka Emika Panda robot, using MATLAB-based kinematic simulation.
+
+The shared `rlFunctionEnv` environment is algorithm-independent. Individual SAC
+experiments, curricula and historical research are maintained separately; they
+are not prerequisites for using the shared environment.
+
+## Requirements
+
+- MATLAB R2025b.
+- Reinforcement Learning Toolbox: `rlFunctionEnv` and RL specifications/agents.
+- Robotics System Toolbox: robot kinematics, collision geometry, IK and manipulator RRT.
+- Deep Learning Toolbox: agent networks and SAC workflows.
+- Panda model data available to `loadrobot("frankaEmikaPanda",DataFormat="row")`.
+
+Git is needed to clone/manage the source.
+
+## Quick Start
+
+Clone the main branch in a terminal:
+
+```sh
+git clone --branch main https://github.com/sara-eng963/FrankaPandaRLProject.git
+cd FrankaPandaRLProject
+```
+
+Open MATLAB in that repository directory:
+
+```matlab
+addpath(pwd,fullfile(pwd,'Scripts'));
+rng(2026,'twister');                 % Seed before constructor validation
+environmentMode = "training";      % Randomized feasible scenarios
+run('Scripts/create_rl_environment.m');
+
+obsInfo = getObservationInfo(env);   % 21-by-1
+actInfo = getActionInfo(env);        % 7-by-1, bounds [-1,1]
+obs = reset(env);
+[nextObs,reward,isDone] = step(env,zeros(7,1));
+state = env.Info;
+```
+
+For the fixed diagnostic fixture, recreate the environment with:
+
+```matlab
+environmentMode = "diagnostic";
+run('Scripts/create_rl_environment.m');
+obs = reset(env);
+```
+
+Diagnostic mode is the default if `environmentMode` is absent. It uses the ready
+pose, a fixed target and a distant sphere; both modes use the same normalized
+interface and reward. Construction itself performs a validation reset/step.
+
+## Environment Design
+
+| Specification | Shared environment |
+|---|---|
+| Robot | Franka Emika Panda; seven controlled arm joints; fingers fixed at 0.04 m |
+| Simulation | Kinematic joint-increment transitions |
+| Configured sample time | 0.05 s |
+| Episode horizon | 400 steps |
+| Maximum increment | 0.01 rad per joint per step |
+| Target tolerance | 0.02 m |
+| Obstacle | One static sphere; randomized radius 0.03–0.06 m |
+| Observation / action | 21-by-1 / 7-by-1; action bounds [-1,1] |
+
+Observations contain joint-limit-normalized joints (1–7), target error / 0.10 m
+(8–10), sphere center / 3 m (11–13), radius / 0.10 m (14), and seven grouped
+physical link clearances / 0.20 m saturated at one (15–21). Cartesian observations
+are scaled without clipping and are not necessarily bounded by [-1,1].
+
+Actions map to `0.01*action` rad. Reward combines target progress (weight 20), a
+0.01 step cost, success/failure bonuses or penalties of 10, joint-limit proximity
+shaping and all-body obstacle-clearance shaping. Invalid actions, hard joint-limit
+violations and collisions terminate with rejection of the candidate pose. Success
+or the step horizon also terminates an episode; success takes precedence.
+
+IK and RRT validate generated scenarios and feasible routes; they do not generate
+the agent's actions. See [Environment Design](docs/Environment-Design.md) for exact
+[reward equations and terminal rules](docs/Environment-Design.md#reward-and-termination),
+normalization, caching, workspace constraints and reset algorithms.
+
+## Agent Development
+
+Create the shared environment and use its `obsInfo` and `actInfo` to construct your
+agent. No SAC agent, checkpoint, validation bank or training result is required.
+The environment already performs observation normalization, action scaling and
+reward shaping: additional adapters must not repeat these operations. Algorithm,
+network architecture, hyperparameters and training strategy belong to each agent's
+implementation; the environment does not prescribe them.
+
+## Repository Structure
+
+```text
++environment/
+  +main/          Core reset, retries and step
+  +scenario/      Scenario settings, IK/RRT and sampling inspection
+  +curriculum/    Optional reusable path-guided utilities
++collision/       Physical collision queries and clearance utilities
++kinematics/      Shared transforms
++sac/
+  +training/      SAC controllers, tracker and reset adapter
+  +evaluation/    SAC policy evaluation and fixed benchmarks
+  +legacy/        Preserved experimental approaches
+Scripts/
+  create_rl_environment.m
+  robot_setup.m
+  SAC/            SAC entry points
+  Diagnostics/    Policy/clearance diagnostics
+  Visualization/  Standalone episode viewer
+tests/           Regression and validation scripts
+docs/            Technical design, SAC workflow and provenance
+```
+
+Add the repository root to resolve packages; add ordinary script subfolders only
+when needed. Do not add `+environment`, `+sac` or other package folders directly to
+the MATLAB path. Historical API wrappers and compatibility subclasses are absent.
+
+## Validation
+
+The following results were reported by the maintainer after reorganization and
+before the merge into `main`. They were not rerun during this documentation revision
+or independently after the merge.
+
+| Check | Reported result |
+|---|---|
+| Basic environment | PASS; finite observations/reward; 21/7 dimensions and normalized action bounds |
+| `testStepFunction` | PASS, including a 30-episode batch randomized-reset fixture |
+| `testTrainingEnvironment` | PASS; 5 resets, seed 314159; scaling, rewards, cache, rejection, terminal precedence and legacy parity |
+| `testEnvironment` | Assertions PASS; 1/3 raw scenario attempts accepted, 2 correctly rejected during obstacle generation |
+| `testResetReliability` | 20/20 requested resets succeeded; no exhaustion; retries recovered 7 rejected complete-scenario attempts |
+| C16 `final.mat` | Selective agent load, 21/7 interface, full 100,000-experience replay, valid actions and one shared-environment step verified |
+
+Reproduce the principal tests manually from the repository root:
+
+```matlab
+run('tests/testStepFunction.m');
+trainingEnvironmentTestOptions = struct('nResets',5,'seed',314159);
+run('tests/testTrainingEnvironment.m');
+environmentDiagnosticOptions = struct('nEpisodes',3,'seed',314159, ...
+    'obstacleSamplingMode',"mixed",'doVisualize',false);
+run('tests/testEnvironment.m');
+resetReliabilityOptions = struct('nResets',20,'maxScenarioAttempts',10, ...
+    'seed',314159,'obstacleSamplingMode',"mixed");
+run('tests/testResetReliability.m');
+```
+
+See the [validation record](docs/Environment-Design.md#confirmed-runtime-validation)
+for timings, attempt counts, the seeded smoke reward and evidence limits. These
+samples do not guarantee universal reset reliability. C16 full-session restoration,
+optimizer-state equivalence, uninterrupted continuation, benchmark equivalence and
+other checkpoints have not been verified by these checks.
+
+## SAC Experiments
+
+SAC research uses separate task distributions and historical configurations; its
+settings must not be confused with the shared environment defaults. To access the
+entry points, add `Scripts/SAC` to the path. See the [SAC workflow](docs/SAC-Workflow.md)
+for evaluation, explicit training and curriculum definitions.
+
+Bulk agents, checkpoints and training outputs remain local in `Training Results/`
+and `Training_Results/`; both directories are excluded from Git.
+
+## Documentation
+
+- [Environment Design](docs/Environment-Design.md): mathematics, implementation, validation and compatibility.
+- [SAC Workflow](docs/SAC-Workflow.md): research protocols, curricula and historical evidence.
+- [Checkpoint Provenance](docs/SAC_Checkpoint_Provenance.json): original and standardized C04 artifact identifiers and hashes.

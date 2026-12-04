@@ -23,7 +23,7 @@ function checkSampler(robot,eeFrame,qStart,jointLimits,skipPairs,cfg)
     for pass=1:2
         RandStream.setGlobalStream(RandStream('mt19937ar','Seed',314159));
         for k=1:12
-            [xyz,q,d]=environment.sampleGoalConfiguration(robot,eeFrame,qStart,p);
+            [xyz,q,d]=environment.scenario.sampleGoalConfiguration(robot,eeFrame,qStart,p);
             assert(d.success && isequal(size(xyz),[3 1]) && isequal(size(q),[1 9]));
             assert(d.ikCalls<=p.maxTargetAttempts*p.ikMaxInitialGuesses);
             assert(d.targetAttempts==d.distanceRejects+d.targetIKRejects+1);
@@ -56,7 +56,7 @@ function checkSampler(robot,eeFrame,qStart,jointLimits,skipPairs,cfg)
 
     tooFar=p; tooFar.minTargetDistance=2; tooFar.maxTargetDistance=3;
     tooFar.maxTargetAttempts=3;
-    [xyz,q,d]=environment.sampleGoalConfiguration(robot,eeFrame,qStart,tooFar);
+    [xyz,q,d]=environment.scenario.sampleGoalConfiguration(robot,eeFrame,qStart,tooFar);
     assert(isempty(xyz) && isempty(q) && ~d.success);
     assert(d.targetAttempts==3 && d.distanceRejects==3 && d.ikCalls==0);
     % Force numerical search exhaustion with a distant synthetic test box.
@@ -64,7 +64,7 @@ function checkSampler(robot,eeFrame,qStart,jointLimits,skipPairs,cfg)
     failed=p; failed.workspaceBox=[3 3.01;3 3.01;3 3.01];
     failed.minTargetDistance=0; failed.maxTargetDistance=Inf;
     failed.maxTargetAttempts=2; failed.ikMaxInitialGuesses=2;
-    [xyz,q,d]=environment.sampleGoalConfiguration(robot,eeFrame,qStart,failed);
+    [xyz,q,d]=environment.scenario.sampleGoalConfiguration(robot,eeFrame,qStart,failed);
     assert(~d.success && isempty(xyz) && isempty(q));
     assert(d.targetAttempts==2 && d.targetIKRejects==2 && d.ikCalls==4 && d.ikFailures==4);
     % Static obstacle checks must still reject otherwise valid IK solutions.
@@ -72,7 +72,7 @@ function checkSampler(robot,eeFrame,qStart,jointLimits,skipPairs,cfg)
     blocked.minTargetDistance=0; blocked.maxTargetDistance=Inf;
     blocked.maxTargetAttempts=2; blocked.ikMaxInitialGuesses=2;
     sphere=collisionSphere(2); sphere.Pose=trvec2tform(TStart(1:3,4).');
-    [xyz,q,d]=environment.sampleGoalConfiguration(robot,eeFrame,qStart,blocked,sphere);
+    [xyz,q,d]=environment.scenario.sampleGoalConfiguration(robot,eeFrame,qStart,blocked,sphere);
     assert(~d.success && isempty(xyz) && isempty(q) && d.collisionRejects>0);
     assert(d.ikCalls<=4);
 end
