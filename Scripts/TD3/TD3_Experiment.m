@@ -12,7 +12,7 @@ function result = TD3_Experiment(options)
 
     arguments
         options.EnvironmentMode (1,1) string {mustBeMember(options.EnvironmentMode, ["training", "diagnostic"])} = "training"
-        options.Seed (1,1) double {mustBeInteger, mustBeInRange(options.Seed, 0, 2^32 - 1)} = 2026
+        options.Seed (1,1) double {mustBeInteger, mustBeInRange(options.Seed, 0, 4294967295)} = 2026
     end
 
     scriptsDirectory = fileparts(fileparts(mfilename("fullpath")));
