@@ -174,6 +174,13 @@ sphere-blocked local detours (`detour`), detours with varied approach headings
 The `p25`, `p50`, and `p100` stages retain 25%, 50%, and 100% of each planned
 route, respectively.
 
+`reach-varied` and `path-detour-short` share the same sampled starts and
+targets when given the same seed. These tasks limit the initial Cartesian
+distance to 0.30 m and the active-obstacle reference route to 100 steps.
+`reach-varied` puts the sphere out of reach and uses the verified direct
+route for demonstrations. The matched obstacle stage keeps the sphere on
+the direct path and uses the verified detour.
+
 ```matlab
 addpath(fullfile(pwd, "Scripts", "TD3"));
 runDir = trainTD3Curriculum(Stage="reach", StepBudget=4000, ...

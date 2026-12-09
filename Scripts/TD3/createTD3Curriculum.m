@@ -8,6 +8,8 @@ function [env, bank, setup] = createTD3Curriculum(options)
 %   "detour-wide" rotates that task around the base to vary the heading.
 %   "path-detour" keeps the shortest sampled suffix of a verified RRT route
 %   whose direct reach is blocked by the sphere.
+%   "path-detour-short" limits those cases to 0.30 m and 100 route steps.
+%   "reach-varied" uses those same starts and targets with the sphere distant.
 %   NumCases freezes a numerical bank; Scenarios replays a supplied bank.
 %   Generated cases retain the verified joint trajectory for diagnostics.
 %   Seed controls construction and bank generation. Online resets use the
@@ -16,7 +18,8 @@ function [env, bank, setup] = createTD3Curriculum(options)
 
     arguments
         options.Stage (1,1) string {mustBeMember(options.Stage, ...
-            ["reach", "detour", "detour-wide", "path-detour", "p25", "p50", "p100"])} = "reach"
+            ["reach", "reach-varied", "detour", "detour-wide", "path-detour", ...
+            "path-detour-short", "p25", "p50", "p100"])} = "reach"
         options.Seed (1,1) double {mustBeInteger, mustBeInRange(options.Seed, 0, 4294967295)} = 2026
         options.NumCases (1,1) double {mustBeFinite, mustBeInteger, mustBeNonnegative} = 0
         options.Scenarios struct = struct([])
@@ -98,9 +101,22 @@ function sample = createSampler(template, stage)
         sample = @() sampleTD3PathDetourScenario(template);
         return;
     end
+    if stage == "path-detour-short" || stage == "reach-varied"
+        sample = @() sampleShortPath(template, stage == "reach-varied");
+        return;
+    end
     fractions = [0.25, 0.50, 1];
     fraction = fractions(stage == ["p25", "p50", "p100"]);
     sample = @() sampleObstacleScenario(template, fraction);
+end
+
+function scenario = sampleShortPath(template, useDistant)
+    scenario = sampleTD3PathDetourScenario(template, MaxRouteSteps=100, MaxInitialDistance=0.30);
+    if useDistant
+        [pair, direct] = addTD3DistantDemonstrations(scenario, template, NumPairs=1);
+        assert(direct == 1, 'TD3:VariedReachDirectPath', 'Expected a verified distant route for the matched reach.');
+        scenario = pair(2);
+    end
 end
 
 function scenario = sampleReachScenario(template)

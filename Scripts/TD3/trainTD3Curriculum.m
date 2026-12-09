@@ -1,6 +1,6 @@
 function runDirectory = trainTD3Curriculum(options)
 %TRAINTD3CURRICULUM Train and validate one stage of the Panda TD3 curriculum.
-%   Use "reach", "detour", "detour-wide", "path-detour", "p25", "p50" or "p100".
+%   Stages include "reach-varied" and its matched "path-detour-short" task.
 %   InitialAgent loads a saved TD3 agent. Start from a plain bootstrap.mat
 %   when fitting a new anchor. BootstrapCases sets the number of verified
 %   training-only expert paths used for optional actor initialization.
@@ -11,7 +11,8 @@ function runDirectory = trainTD3Curriculum(options)
 
     arguments
         options.Stage (1,1) string {mustBeMember(options.Stage, ...
-            ["reach", "detour", "detour-wide", "path-detour", "p25", "p50", "p100"])} = "reach"
+            ["reach", "reach-varied", "detour", "detour-wide", "path-detour", ...
+            "path-detour-short", "p25", "p50", "p100"])} = "reach"
         options.StepBudget (1,1) double {mustBeFinite, mustBeInteger, mustBePositive} = 20000
         options.EvaluateEvery (1,1) double {mustBeFinite, mustBeInteger, mustBePositive} = 4000
         options.ValidationCases (1,1) double {mustBeFinite, mustBeInteger, mustBePositive} = 20
@@ -47,7 +48,8 @@ function runDirectory = trainTD3Curriculum(options)
     [validationEnv, validationBank] = createTD3Curriculum(Stage=options.Stage, ...
         Seed=options.ValidationSeed, NumCases=options.ValidationCases);
     pairedEnv = [];
-    if options.Stage ~= "reach"
+    hasObstacle = ~startsWith(options.Stage, "reach");
+    if hasObstacle
         pairedBank = validationBank;
         for index = 1:numel(pairedBank)
             pairedBank(index).center = [3;3;3];
@@ -75,7 +77,7 @@ function runDirectory = trainTD3Curriculum(options)
     if options.BootstrapCases > 0
         [expertEnv, expertBank] = createTD3Curriculum(Stage=options.Stage, ...
             Seed=options.BootstrapSeed, NumCases=options.BootstrapCases);
-        if options.Stage ~= "reach"
+        if hasObstacle
             pairCount = ceil(numel(expertBank)/2);
             if startsWith(options.Stage, "detour")
                 pairCount = ceil(numel(expertBank)/4);

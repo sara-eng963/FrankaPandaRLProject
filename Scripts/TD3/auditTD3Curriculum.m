@@ -10,7 +10,8 @@ function report = auditTD3Curriculum(options)
     arguments
         options.Checkpoint (1,1) string
         options.Stage (1,1) string {mustBeMember(options.Stage, ...
-            ["reach", "detour", "detour-wide", "path-detour", "p25", "p50", "p100"])} = "p100"
+            ["reach", "reach-varied", "detour", "detour-wide", "path-detour", ...
+            "path-detour-short", "p25", "p50", "p100"])} = "p100"
         options.Seed (1,1) double {mustBeInteger, mustBeInRange(options.Seed, 0, 4294967295)} = 42026
         options.NumCases (1,1) double {mustBeFinite, mustBeInteger, mustBePositive} = 20
         options.RequireBlocked (1,1) logical = false
@@ -21,7 +22,7 @@ function report = auditTD3Curriculum(options)
     assert(isfile(options.Checkpoint), 'TD3:AuditCheckpoint', 'The checkpoint does not exist.');
     assert(options.OutputFile == "" || ~isfile(options.OutputFile), ...
         'TD3:AuditOutput', 'Choose a new audit output file.');
-    withObstacle = options.Stage ~= "reach";
+    withObstacle = ~startsWith(options.Stage, "reach");
     assert(withObstacle || ~options.RequireBlocked, 'TD3:AuditStage', ...
         'Sphere-blocked filtering requires an obstacle curriculum stage.');
 
