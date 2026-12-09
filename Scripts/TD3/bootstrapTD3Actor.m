@@ -4,6 +4,8 @@ function report = bootstrapTD3Actor(agent, replayEnv, scenarios, options)
 %   trajectories whose first rows match the reset configurations. The helper
 %   executes each trajectory in the shared environment and collects actions
 %   up to the first successful step. The agent's replay buffer is untouched.
+%   NearObstacleWeight adds loss weight to demonstrated actions inside the
+%   simulator's obstacle safety distance, based on current link clearance.
 
     arguments
         agent (1,1) rl.agent.rlTD3Agent
@@ -13,6 +15,7 @@ function report = bootstrapTD3Actor(agent, replayEnv, scenarios, options)
         options.MiniBatchSize (1,1) double {mustBeFinite, mustBeInteger, mustBePositive} = 128
         options.LearnRate (1,1) double {mustBeFinite, mustBePositive} = 1e-3
         options.Seed (1,1) double {mustBeInteger, mustBeInRange(options.Seed, 0, 4294967295)} = 2036
+        options.NearObstacleWeight (1,1) double {mustBeFinite, mustBeNonnegative} = 0
     end
 
     assert(~isempty(scenarios), 'TD3:BootstrapCases', 'At least one training trajectory is required.');
@@ -20,15 +23,19 @@ function report = bootstrapTD3Actor(agent, replayEnv, scenarios, options)
     restoreRng = onCleanup(@() rng(callerRng));
     rng(options.Seed, 'twister');
 
-    [observations, actions, expertSteps] = replayExpertCases(replayEnv, scenarios);
+    [observations, actions, expertSteps, weights] = replayExpertCases(replayEnv, scenarios, options.NearObstacleWeight);
     actor = getActor(agent);
     network = getModel(actor);
-    initialLoss = regressionLoss(network, observations, actions);
+    initialLoss = regressionLoss(network, observations, actions, weights);
     firstMoment = [];
     secondMoment = [];
     iteration = 0;
     count = size(observations,2);
     epochLoss = zeros(options.Epochs,1);
+    totalWeight = count;
+    if ~isempty(weights)
+        totalWeight = sum(weights);
+    end
 
     for epoch = 1:options.Epochs
         order = randperm(count);
@@ -37,34 +44,48 @@ function report = bootstrapTD3Actor(agent, replayEnv, scenarios, options)
             batch = order(startIndex:min(startIndex+options.MiniBatchSize-1,count));
             inputs = dlarray(observations(:,batch), 'CB');
             targets = dlarray(actions(:,batch), 'CB');
-            [loss, gradients] = dlfeval(@actorGradients, network, inputs, targets);
+            batchWeights = [];
+            batchWeight = numel(batch);
+            if ~isempty(weights)
+                batchWeights = weights(batch);
+                batchWeight = sum(batchWeights);
+            end
+            [loss, gradients] = dlfeval(@actorGradients, network, inputs, targets, batchWeights);
             iteration = iteration + 1;
             [network, firstMoment, secondMoment] = adamupdate(network, gradients, ...
                 firstMoment, secondMoment, iteration, options.LearnRate);
-            totalLoss = totalLoss + numel(batch)*double(extractdata(loss));
+            totalLoss = totalLoss + batchWeight*double(extractdata(loss));
         end
-        epochLoss(epoch) = totalLoss/count;
+        epochLoss(epoch) = totalLoss/totalWeight;
     end
 
-    finalLoss = regressionLoss(network, observations, actions);
+    finalLoss = regressionLoss(network, observations, actions, weights);
     assert(isfinite(finalLoss), 'TD3:BootstrapLoss', 'Actor regression produced a nonfinite loss.');
     actor = setModel(actor, network);
     setActor(agent, actor);
 
     report = struct('NumScenarios', numel(scenarios), 'NumTransitions', count, ...
         'InitialLoss', initialLoss, 'FinalLoss', finalLoss, 'EpochLoss', epochLoss, ...
-        'ExpertSteps', expertSteps);
+        'ExpertSteps', expertSteps, 'NearObstacleWeight', options.NearObstacleWeight, ...
+        'WeightedTransitions', nnz(weights > 1));
     fprintf('Actor warm start: %d verified expert steps from %d cases. MSE %.4g to %.4g.\n', ...
         count, numel(scenarios), initialLoss, finalLoss);
+    if ~isempty(weights)
+        fprintf('Clearance weighting applied to %d/%d transitions.\n', report.WeightedTransitions, count);
+    end
 end
 
-function [observations, actions, steps] = replayExpertCases(env, scenarios)
+function [observations, actions, steps, weights] = replayExpertCases(env, scenarios, nearObstacleWeight)
     obsInfo = getObservationInfo(env);
     actInfo = getActionInfo(env);
     capacity = sum(arrayfun(@(scene) size(scene.trajectory,1)-1, scenarios));
     observations = zeros(obsInfo.Dimension(1), capacity, 'single');
     actions = zeros(actInfo.Dimension(1), capacity, 'single');
     steps = zeros(numel(scenarios),1);
+    weights = [];
+    if nearObstacleWeight > 0
+        weights = ones(1, capacity, 'single');
+    end
     cursor = 0;
 
     for caseIndex = 1:numel(scenarios)
@@ -89,6 +110,11 @@ function [observations, actions, steps] = replayExpertCases(env, scenarios)
             cursor = cursor+1;
             observations(:,cursor) = observation;
             actions(:,cursor) = action;
+            if ~isempty(weights)
+                margin = state.params.reward.obstacleSafetyDistance;
+                clearance = min(state.obstacleClearances);
+                weights(cursor) = 1 + nearObstacleWeight * max(0, 1 - clearance / margin);
+            end
             [observation, ~, done] = step(env, action);
             state = env.Info;
             assert(state.failureCode == 0 && norm(state.q-nextQ,Inf) <= 1e-9, ...
@@ -106,16 +132,28 @@ function [observations, actions, steps] = replayExpertCases(env, scenarios)
 
     observations = observations(:,1:cursor);
     actions = actions(:,1:cursor);
+    if ~isempty(weights)
+        weights = weights(1:cursor);
+    end
 end
 
-function mse = regressionLoss(network, observations, actions)
+function mse = regressionLoss(network, observations, actions, weights)
     predictions = predict(network, dlarray(observations,'CB'));
     difference = extractdata(predictions)-actions;
-    mse = double(mean(difference.^2,'all'));
+    mse = double(actionLoss(difference, weights));
 end
 
-function [loss, gradients] = actorGradients(network, inputs, targets)
+function [loss, gradients] = actorGradients(network, inputs, targets, weights)
     predictions = forward(network, inputs);
-    loss = mean((predictions-targets).^2,'all');
+    loss = actionLoss(predictions-targets, weights);
     gradients = dlgradient(loss,network.Learnables);
+end
+
+function loss = actionLoss(difference, weights)
+    squared = difference.^2;
+    if isempty(weights)
+        loss = mean(squared,'all');
+    else
+        loss = sum(mean(squared,1).*weights, 'all') / sum(weights);
+    end
 end

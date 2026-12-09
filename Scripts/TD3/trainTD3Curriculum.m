@@ -8,6 +8,8 @@ function runDirectory = trainTD3Curriculum(options)
 %   best.mat ranks the online checkpoints. bootstrap.mat records warm start.
 %   CriticWarmupSteps can hold the actor fixed for an initial training block.
 %   ResidualScale bounds online actor corrections around the starting policy.
+%   DistantReachCheckpoint preserves a fitted reaching actor on distant
+%   sphere cases. NearObstacleWeight applies during the optional warm start.
 
     arguments
         options.Stage (1,1) string {mustBeMember(options.Stage, ...
@@ -18,6 +20,7 @@ function runDirectory = trainTD3Curriculum(options)
         options.ValidationCases (1,1) double {mustBeFinite, mustBeInteger, mustBePositive} = 20
         options.BootstrapCases (1,1) double {mustBeFinite, mustBeInteger, mustBeNonnegative} = 64
         options.BootstrapEpochs (1,1) double {mustBeFinite, mustBeInteger, mustBePositive} = 40
+        options.NearObstacleWeight (1,1) double {mustBeFinite, mustBeNonnegative} = 0
         options.CriticWarmupSteps (1,1) double {mustBeFinite, mustBeInteger, mustBeNonnegative} = 0
         options.ActorLearnRate (1,1) double {mustBeFinite, mustBePositive} = 1e-4
         options.PolicyUpdateFrequency (1,1) double {mustBeFinite, mustBeInteger, mustBePositive} = 2
@@ -26,12 +29,16 @@ function runDirectory = trainTD3Curriculum(options)
         options.BootstrapSeed (1,1) double {mustBeInteger, mustBeInRange(options.BootstrapSeed, 0, 4294967295)} = 3101
         options.ValidationSeed (1,1) double {mustBeInteger, mustBeInRange(options.ValidationSeed, 0, 4294967295)} = 3102
         options.InitialAgent (1,1) string = ""
+        options.DistantReachCheckpoint (1,1) string = ""
         options.OutputRoot (1,1) string = ""
     end
 
     seeds = [options.TrainSeed, options.BootstrapSeed, options.ValidationSeed];
     assert(numel(unique(seeds)) == numel(seeds) && ~any(seeds == 2027), ...
         'TD3:CurriculumSeeds', 'Use distinct training, bootstrap and validation seeds outside the original held-out seed.');
+    hasObstacle = ~startsWith(options.Stage, "reach");
+    assert(hasObstacle || options.DistantReachCheckpoint == "", 'TD3:DistantReachStage', ...
+        'Select an obstacle stage when supplying a distant reaching checkpoint.');
     callerRng = rng;
     restoreRng = onCleanup(@() rng(callerRng));
     rng(options.TrainSeed, "twister");
@@ -48,7 +55,6 @@ function runDirectory = trainTD3Curriculum(options)
     [validationEnv, validationBank] = createTD3Curriculum(Stage=options.Stage, ...
         Seed=options.ValidationSeed, NumCases=options.ValidationCases);
     pairedEnv = [];
-    hasObstacle = ~startsWith(options.Stage, "reach");
     if hasObstacle
         pairedBank = validationBank;
         for index = 1:numel(pairedBank)
@@ -89,7 +95,8 @@ function runDirectory = trainTD3Curriculum(options)
                 pairCount, directCount);
         end
         bootstrapReport = bootstrapTD3Actor(agent, expertEnv, expertBank, ...
-            Seed=options.BootstrapSeed, Epochs=options.BootstrapEpochs);
+            Seed=options.BootstrapSeed, Epochs=options.BootstrapEpochs, ...
+            NearObstacleWeight=options.NearObstacleWeight);
         [warm, warmMetrics] = validatePolicy(validationEnv, pairedEnv, agent, options, 0, "bootstrap");
         save(fullfile(runDirectory, 'bootstrap.mat'), 'agent', 'bootstrapReport', 'warm', 'warmMetrics', '-v7.3');
     end
@@ -98,6 +105,13 @@ function runDirectory = trainTD3Curriculum(options)
         anchorReport = anchorTD3Actor(agent, ResidualScale=options.ResidualScale);
         [anchored, anchorMetrics] = validatePolicy(validationEnv, pairedEnv, agent, options, 0, "anchor");
         save(fullfile(runDirectory, 'anchor.mat'), 'agent', 'anchorReport', 'anchored', 'anchorMetrics', '-v7.3');
+    end
+
+    if options.DistantReachCheckpoint ~= ""
+        reaching = load(options.DistantReachCheckpoint,'agent');
+        branchReport = addTD3DistantReachPolicy(agent, reaching.agent);
+        [branched, branchMetrics] = validatePolicy(validationEnv, pairedEnv, agent, options, 0, "distant-branch");
+        save(fullfile(runDirectory, 'distant-branch.mat'), 'agent', 'branchReport', 'branched', 'branchMetrics', '-v7.3');
     end
 
     trainOpts = rlTrainingOptions(MaxEpisodes=options.StepBudget, MaxStepsPerEpisode=horizon, ...

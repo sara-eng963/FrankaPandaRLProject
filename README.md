@@ -199,6 +199,13 @@ task. Obstacle audits can use `RequireBlocked=true` and report results with the
 sphere both active and distant. To fit a fresh anchor in a later stage, start
 with the plain actor in `bootstrap.mat`.
 
+Obstacle warm starts can set `NearObstacleWeight` to give more weight to
+demonstrations within the simulator's obstacle safety distance.
+`collectTD3ObstacleRecoveries` generates additional demonstrations from
+retained poses in failed training rollouts. For paired evaluation and
+training, `DistantReachCheckpoint` can preserve a fitted reaching actor
+on the curriculum's distant-sphere cases.
+
 ## Documentation
 
 - [Environment Design](docs/Environment-Design.md): mathematics, implementation, validation and compatibility.
