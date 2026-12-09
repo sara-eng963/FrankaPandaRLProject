@@ -165,6 +165,33 @@ for evaluation, explicit training and curriculum definitions.
 Bulk agents, checkpoints and training outputs remain local in `Training Results/`
 and `Training_Results/`; both directories are excluded from Git.
 
+## TD3 Curriculum
+
+From the repository root, add `Scripts/TD3` to the MATLAB path. Run one stage at
+a time with `trainTD3Curriculum`. The stages cover short reaches (`reach`),
+sphere-blocked local detours (`detour`), detours with varied approach headings
+(`detour-wide`), and blocked approaches around sampled obstacles (`path-detour`).
+The `p25`, `p50`, and `p100` stages retain 25%, 50%, and 100% of each planned
+route, respectively.
+
+```matlab
+addpath(fullfile(pwd, "Scripts", "TD3"));
+runDir = trainTD3Curriculum(Stage="reach", StepBudget=4000, ...
+    EvaluateEvery=1200, BootstrapCases=96, BootstrapEpochs=45, ...
+    CriticWarmupSteps=800, ActorLearnRate=1e-5, PolicyUpdateFrequency=4, ...
+    ResidualScale=0.025);
+report = auditTD3Curriculum(Checkpoint=fullfile(runDir, "best.mat"), ...
+    Stage="reach", Seed=3198, NumCases=20);
+```
+
+Each run saves its initial policy, online checkpoints, frozen validation cases,
+and results under `Training_Results/TD3/Curriculum/`. Obstacle warm starts use
+verified active and distant-sphere demonstrations. Check the logged promotion
+gate and audit the selected checkpoint on a fresh seed before expanding the
+task. Obstacle audits can use `RequireBlocked=true` and report results with the
+sphere both active and distant. To fit a fresh anchor in a later stage, start
+with the plain actor in `bootstrap.mat`.
+
 ## Documentation
 
 - [Environment Design](docs/Environment-Design.md): mathematics, implementation, validation and compatibility.
