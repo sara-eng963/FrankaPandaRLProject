@@ -206,6 +206,44 @@ retained poses in failed training rollouts. For paired evaluation and
 training, `DistantReachCheckpoint` can preserve a fitted reaching actor
 on the curriculum's distant-sphere cases.
 
+### TD3 with planned waypoints
+
+`planTD3ReferenceRoutes` uses the start joints, Cartesian goal, and sphere
+geometry to find a route. It tests direct joint-space routes to alternative
+inverse kinematics solutions and uses RRT when needed. It checks the resulting
+waypoints against the simulator's joint and collision constraints. A missing
+route counts as a failed episode.
+
+```matlab
+addpath(fullfile(pwd, "Scripts", "TD3"));
+setup = TD3_Experiment(EnvironmentMode="diagnostic", Seed=4701);
+state = setup.env.Info;
+scene = struct('q',state.q,'target',state.target, ...
+    'center',state.obstacle.Pose(1:3,4),'radius',state.obstacle.Radius);
+[routes, planning] = planTD3ReferenceRoutes(setup.env, scene, Seed=4711);
+baseline = evaluateTD3WaypointPolicy(setup.env, routes);
+```
+
+For a residual TD3 trial, supply `trainTD3WaypointPilot` with a planned training
+bank, matched active- and distant-sphere development banks, and a new output
+directory. Include both obstacle conditions in training and use different start
+and goal pairs for development. The pilot compares greedy learned corrections
+with the planner alone on the same routes and evaluates with the step guard off.
+The default pilot tests 5% and 12% residual scales with one replay batch of
+64 transitions per interaction, a 320-step critic warm-up threshold, and an
+actor update every four replay batches after warm-up. It saves the planner
+baseline, the trained agents, and the paired development results.
+
+The planner reached 31 of 32 active-sphere targets and 32 of 32 matched
+distant-sphere targets across two held-out short-detour banks in MATLAB R2024b
+simulation. One active case had no valid plan within the planner's search
+budget. The completed rollouts had zero collisions and joint-limit violations.
+The 5% and 12% policies matched the planner's success count on the development
+bank and had lower mean active-sphere task return. On the second held-out bank,
+the 5% policy reached every target with zero hard failures in both conditions,
+matching the planner with a median paired difference of zero steps. The planner
+is the current baseline for further TD3 experiments.
+
 ## Documentation
 
 - [Environment Design](docs/Environment-Design.md): mathematics, implementation, validation and compatibility.
