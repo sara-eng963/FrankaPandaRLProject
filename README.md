@@ -165,6 +165,24 @@ for evaluation, explicit training and curriculum definitions.
 Bulk agents, checkpoints and training outputs remain local in `Training Results/`
 and `Training_Results/`; both directories are excluded from Git.
 
+## Obstacle Avoidance Demo
+
+On the `TD3` branch, run this from the repository root in MATLAB.
+
+```matlab
+addpath(fullfile(pwd, "Scripts", "TD3"));
+report = runTD3ObstacleAvoidanceDemo();
+```
+
+The demo animates the Panda reaching around a static sphere. It also runs a
+matched reach with the same start and target and a distant sphere. Both routes
+are planned from the scene geometry during the run. The table reports the
+planning method, outcome, steps, goal error, and minimum clearance for both
+reaches. The demo uses the planner alone and includes the required scene
+geometry in its entry point.
+
+For automated verification, call `runTD3ObstacleAvoidanceDemo(Visualize=false)`.
+
 ## TD3 Curriculum
 
 From the repository root, add `Scripts/TD3` to the MATLAB path. Run one stage at
@@ -243,6 +261,24 @@ bank and had lower mean active-sphere task return. On the second held-out bank,
 the 5% policy reached every target with zero hard failures in both conditions,
 matching the planner with a median paired difference of zero steps. The planner
 is the current baseline for further TD3 experiments.
+
+To run a waypoint lookahead pilot, set `LookaheadSteps=4` in
+`trainTD3WaypointPilot`. A single continuous action selects how far ahead to aim
+along the route. Zero follows the original waypoint controller, and negative
+actions slow the move toward the current waypoint. The simulator checks each
+proposal and can fall back to the original waypoint when it rejects a move.
+The lookahead pilot uses this guard in both training and evaluation.
+
+Evaluate a saved lookahead agent with `evaluateTD3WaypointPolicy` using its
+`lookaheadSteps` value and `Guard=true`. Use `FixedLookaheadAction=0.75` without
+an agent for a constant lookahead control. Compare matched target success,
+steps, minimum clearance and guard interventions.
+
+In the 2,810-interaction lookahead pilot, the planner, fixed lookahead, and TD3
+each reached all 20 held-out long-detour targets and all 20 matched
+distant-sphere targets. On active routes, fixed lookahead saved a median of four
+steps per pair and reduced minimum clearance by up to 1.58 mm. TD3 took a median
+of two extra steps per pair. The planner remains the baseline.
 
 ## Documentation
 

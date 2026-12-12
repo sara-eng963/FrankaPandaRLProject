@@ -1,7 +1,7 @@
 function report = trainTD3WaypointPilot(source, training, development, distant, options)
-%TRAINTD3WAYPOINTPILOT Compare residual TD3 scales on planned routes.
-%   Trials use the same planner-only baseline, initial weights,
-%   training seeds and interaction cap. Evaluation disables the step guard.
+%TRAINTD3WAYPOINTPILOT Train residual or lookahead TD3 on planned routes.
+%   Set LookaheadSteps to run a single lookahead trial. The simulator guard
+%   is used for lookahead training and evaluation and for residual training.
 
     arguments
         source (1,1) rl.env.rlFunctionEnv
@@ -10,6 +10,7 @@ function report = trainTD3WaypointPilot(source, training, development, distant, 
         distant (1,:) struct
         options.OutputDirectory (1,1) string
         options.ResidualScales (1,:) double {mustBeFinite,mustBePositive,mustBeLessThanOrEqual(options.ResidualScales,1)} = [0.05 0.12]
+        options.LookaheadSteps (1,1) double {mustBeFinite,mustBeInteger,mustBeNonnegative} = 0
         options.StepBudget (1,1) double {mustBeFinite,mustBeInteger,mustBePositive} = 1400
         options.CriticWarmupSteps (1,1) double {mustBeFinite,mustBeInteger,mustBeGreaterThanOrEqual(options.CriticWarmupSteps,64)} = 320
         options.MaxMiniBatchPerEpoch (1,1) double {mustBeFinite,mustBeInteger,mustBePositive} = 1
@@ -29,11 +30,19 @@ function report = trainTD3WaypointPilot(source, training, development, distant, 
 
     callerRng = rng;
     restoreRng = onCleanup(@() rng(callerRng));
-    active = evaluateTD3WaypointPolicy(source,development,Guard=false,Seed=options.Seed);
-    paired = evaluateTD3WaypointPolicy(source,distant,Guard=false,Seed=options.Seed);
+    lookaheadSteps = options.LookaheadSteps;
+    useLookahead = lookaheadSteps>0;
+    trialScales = options.ResidualScales;
+    if useLookahead
+        trialScales = 0;
+    end
+    active = evaluateTD3WaypointPolicy(source,development,LookaheadSteps=lookaheadSteps, ...
+        Guard=useLookahead,Seed=options.Seed);
+    paired = evaluateTD3WaypointPolicy(source,distant,LookaheadSteps=lookaheadSteps, ...
+        Guard=useLookahead,Seed=options.Seed);
     baseline = struct('active',active,'distant',paired,'score',merit(active,paired));
     trials = struct('scale',{},'steps',{},'active',{},'distant',{},'score',{},'checkpoint',{});
-    selected = struct('scale',0,'checkpoint',"",'score',baseline.score);
+    selected = struct('scale',0,'lookaheadSteps',0,'checkpoint',"",'score',baseline.score);
     configuration = options;
     printMetrics("Planner only, active",active);
     printMetrics("Planner only, distant",paired);
@@ -41,15 +50,19 @@ function report = trainTD3WaypointPilot(source, training, development, distant, 
     save(output,'baseline','trials','selected','configuration');
 
     if ~passes(active) || ~passes(paired)
-        fprintf('Planner-only baseline missed the paired gate. Residual training held.\n');
+        fprintf('Planner-only baseline missed the paired gate. TD3 training held.\n');
         report = struct('baseline',baseline,'trials',trials,'selected',selected);
         return;
     end
-    for index = 1:numel(options.ResidualScales)
-        scale = options.ResidualScales(index);
+    for index = 1:numel(trialScales)
+        scale = trialScales(index);
+        label = sprintf('Residual %.2f',scale);
+        if useLookahead
+            label = sprintf('Lookahead window %d',lookaheadSteps);
+        end
         rng(options.Seed,'twister');
         env = createTD3WaypointEnvironment(source,training(pathExists),ResidualScale=scale, ...
-            Guard=true,Shuffle=true,Seed=options.Seed);
+            LookaheadSteps=lookaheadSteps,Guard=true,Shuffle=true,Seed=options.Seed);
         agent = createTD3Agent(getObservationInfo(env),getActionInfo(env));
         setZeroOutput(agent);
         agentOptions = agent.AgentOptions;
@@ -73,8 +86,8 @@ function report = trainTD3WaypointPilot(source, training, development, distant, 
             StopTrainingCriteria="GlobalStepCount",StopTrainingValue=options.CriticWarmupSteps, ...
             SaveAgentCriteria="none",Plots="none",UseParallel=false,Verbose=true);
         trainOptions.SimulationStorageType = "none";
-        fprintf('Residual scale %.2f. Critic warm-up threshold %d, up to %d replay batches per step.\n', ...
-            scale,options.CriticWarmupSteps,options.MaxMiniBatchPerEpoch);
+        fprintf('%s. Critic warm-up threshold %d, up to %d replay batches per step.\n', ...
+            label,options.CriticWarmupSteps,options.MaxMiniBatchPerEpoch);
         stats = train(agent,env,trainOptions);
         before = stats.TotalAgentSteps(end);
         beforeParameters = getLearnableParameters(getActor(agent));
@@ -83,35 +96,43 @@ function report = trainTD3WaypointPilot(source, training, development, distant, 
         trainOptions.StopTrainingValue = options.StepBudget - horizon + 1;
         agent.AgentOptions.PolicyUpdateFrequency = 4;
         stats.TrainingOptions = trainOptions;
-        fprintf('Residual scale %.2f. Actor updates enabled after %d interactions.\n',scale,before);
+        fprintf('%s. Actor updates enabled after %d interactions.\n',label,before);
         stats = train(agent,env,stats);
         steps = stats.TotalAgentSteps(end);
         afterParameters = getLearnableParameters(getActor(agent));
         assert(steps>before && steps<=options.StepBudget && ...
             any(cellfun(@(a,b) ~isequal(a,b),beforeParameters,afterParameters)), ...
             'TD3:WaypointUpdates','The bounded run must update the actor within the cap.');
-        fprintf('Scale %.2f completed %d interactions and %d actor updates.\n', ...
-            scale,steps,stats.ActorGradientSteps(end));
+        fprintf('%s completed %d interactions and %d actor updates.\n', ...
+            label,steps,stats.ActorGradientSteps(end));
 
         checkpoint = fullfile(options.OutputDirectory,sprintf('waypoint-trial-%d.mat',index));
         agentOptions = agent.AgentOptions;
-        save(checkpoint,'agent','stats','scale','agentOptions','-v7.3');
+        save(checkpoint,'agent','stats','scale','lookaheadSteps','agentOptions','-v7.3');
         active = evaluateTD3WaypointPolicy(source,development,Agent=agent, ...
-            ResidualScale=scale,Guard=false,Seed=options.Seed);
+            ResidualScale=scale,LookaheadSteps=lookaheadSteps,Guard=useLookahead,Seed=options.Seed);
         paired = evaluateTD3WaypointPolicy(source,distant,Agent=agent, ...
-            ResidualScale=scale,Guard=false,Seed=options.Seed);
-        printMetrics(sprintf('Residual %.2f, active',scale),active);
-        printMetrics(sprintf('Residual %.2f, distant',scale),paired);
+            ResidualScale=scale,LookaheadSteps=lookaheadSteps,Guard=useLookahead,Seed=options.Seed);
+        printMetrics(sprintf('%s, active',label),active);
+        printMetrics(sprintf('%s, distant',label),paired);
         score = merit(active,paired);
         trials(end+1) = struct('scale',scale,'steps',steps,'active',active,'distant',paired, ...
             'score',score,'checkpoint',checkpoint); %#ok<AGROW>
-        difference = find(score~=selected.score,1);
-        if ~isempty(difference) && score(difference)>selected.score(difference)
-            selected = struct('scale',scale,'checkpoint',checkpoint,'score',score);
+        if useLookahead
+            preferred = improvesLookahead(active,baseline.active) && ...
+                preservesPerformance(paired,baseline.distant);
+        else
+            difference = find(score~=selected.score,1);
+            preferred = ~isempty(difference) && score(difference)>selected.score(difference);
+        end
+        if preferred
+            selected = struct('scale',scale,'lookaheadSteps',lookaheadSteps, ...
+                'checkpoint',checkpoint,'score',score);
         end
         save(output,'baseline','trials','selected','configuration');
     end
-    fprintf('Development selection: residual scale %.2f.\n',selected.scale);
+    fprintf('Development selection: residual scale %.2f, lookahead window %d.\n', ...
+        selected.scale,selected.lookaheadSteps);
     report = struct('baseline',baseline,'trials',trials,'selected',selected);
 end
 
@@ -138,6 +159,20 @@ end
 function flag = passes(results)
     count = height(results);
     flag = nnz(results.Success)>=ceil(0.8*count) && nnz(ismember(results.FailureCode,[1 2 3]))<=floor(0.1*count);
+end
+
+function flag = improvesLookahead(candidate,baseline)
+    both = candidate.Success & baseline.Success;
+    flag = preservesPerformance(candidate,baseline) && ...
+        any(both) && median(candidate.Steps(both)-baseline.Steps(both))<0;
+end
+
+function flag = preservesPerformance(candidate,baseline)
+    pairedSuccess = candidate.Success & baseline.Success;
+    hardCodes = [1 2 3];
+    flag = passes(candidate) && all(candidate.Success | ~baseline.Success) && ...
+        nnz(ismember(candidate.FailureCode,hardCodes))<=nnz(ismember(baseline.FailureCode,hardCodes)) && ...
+        all(candidate.MinClearance_m(pairedSuccess)>=baseline.MinClearance_m(pairedSuccess)-0.001);
 end
 
 function printMetrics(label,results)
