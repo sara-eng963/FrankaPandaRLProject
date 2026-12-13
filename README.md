@@ -21,6 +21,10 @@ Git is needed to clone/manage the source.
 
 ## Quick Start
 
+For the TD3-only workflow, use the
+[standalone training entry point](#standalone-td3-obstacle-avoidance) on the
+`TD3` branch.
+
 Clone the main branch in a terminal:
 
 ```sh
@@ -165,7 +169,37 @@ for evaluation, explicit training and curriculum definitions.
 Bulk agents, checkpoints and training outputs remain local in `Training Results/`
 and `Training_Results/`; both directories are excluded from Git.
 
-## Obstacle Avoidance Demo
+## Standalone TD3 obstacle avoidance
+
+Use this training entry point on the `TD3` branch for the RL-only controller.
+
+```matlab
+addpath(fullfile(pwd, "Scripts", "TD3"));
+output = fullfile(pwd, "Training_Results", "TD3", "Standalone_FirstRun");
+mkdir(output);
+report = trainTD3Standalone(OutputDirectory=output, Seed=5601);
+```
+
+The actor reads the standard 21 observations and supplies all seven normalized
+joint increments to the shared simulator. Training starts from fresh weights
+and uses simulator rewards. The four stages cover short reaches, varied
+reaches, offset spheres and spheres that block the straight Cartesian reach.
+Scenario generation checks the start and goal configurations with forward
+kinematics and collision queries. The saved scenes contain start joints, a
+Cartesian goal and sphere geometry.
+
+The run saves each stage checkpoint and compares the initial and final greedy
+actors on matched active- and distant-sphere cases from a separate seed. A
+checkpoint includes the replay buffer and optimizer state. The audit records
+success, failure type, goal error and clearance for every episode.
+
+The first standalone session completed 18,032 interactions. In the held-out
+audit, the final actor reached 0 of 12 active-sphere goals and 1 of 12 matched
+distant-sphere goals. The active runs ended in 12 collisions. The distant runs
+ended in three collisions, seven joint-limit violations, one timeout and one
+success. These results establish the standalone training baseline.
+
+## Historical waypoint planner demo
 
 On the `TD3` branch, run this from the repository root in MATLAB.
 
@@ -174,7 +208,7 @@ addpath(fullfile(pwd, "Scripts", "TD3"));
 report = runTD3ObstacleAvoidanceDemo();
 ```
 
-The demo animates the Panda reaching around a static sphere. It also runs a
+This earlier comparison animates the Panda reaching around a static sphere. It also runs a
 matched reach with the same start and target and a distant sphere. Both routes
 are planned from the scene geometry during the run. The table reports the
 planning method, outcome, steps, goal error, and minimum clearance for both
@@ -184,6 +218,9 @@ geometry in its entry point.
 For automated verification, call `runTD3ObstacleAvoidanceDemo(Visualize=false)`.
 
 ## TD3 Curriculum
+
+This section records the earlier curriculum that used verified routes for
+scenario sampling and optional demonstrations.
 
 From the repository root, add `Scripts/TD3` to the MATLAB path. Run one stage at
 a time with `trainTD3Curriculum`. The stages cover short reaches (`reach`),
