@@ -1,4 +1,4 @@
-function [results, diagnostics] = evaluateTD3Agent(env, agent, options)
+function [results, diagnostics, selfCollisions, closestPoses] = evaluateTD3Agent(env, agent, options)
 %EVALUATETD3AGENT Evaluate the greedy policy in the shared Panda environment.
 %   results = evaluateTD3Agent(env, agent, NumEpisodes=10, Seed=2027)
 %   runs seeded resets and returns a table with one row per episode.
@@ -10,6 +10,8 @@ function [results, diagnostics] = evaluateTD3Agent(env, agent, options)
 %   1 invalid action, 2 joint limit, 3 collision, and 4 timeout.
 %   The optional diagnostics table reports goal approach, joint margins,
 %   action summaries and the joints whose terminal commands exceed a limit.
+%   The third output lists pairs in self-collision at rejected commands.
+%   The fourth output records the accepted joints at closest approach.
 %   SaturationFraction counts action components with magnitude >= 0.95.
 
     arguments
@@ -29,6 +31,16 @@ function [results, diagnostics] = evaluateTD3Agent(env, agent, options)
         'VariableNames', {'Episode', 'Success', 'FailureCode', 'Steps', 'Return', ...
         'FinalDistance_m', 'MinClearance_m'});
     collectDiagnostics = nargout >= 2;
+    collectSelfCollisions = nargout >= 3;
+    collectClosestPoses = nargout >= 4;
+    if collectClosestPoses
+        closestPoses = zeros(options.NumEpisodes,numel(env.Info.q));
+    end
+    if collectSelfCollisions
+        selfCollisions = table('Size',[0 4], ...
+            'VariableTypes',{'double','string','string','double'}, ...
+            'VariableNames',{'Episode','BodyA','BodyB','LastClearance_m'});
+    end
     if collectDiagnostics
         initialDistances = zeros(options.NumEpisodes,1);
         closestDistances = initialDistances;
@@ -46,6 +58,9 @@ function [results, diagnostics] = evaluateTD3Agent(env, agent, options)
         minClearance = min(state.obstacleClearances);
         episodeReturn = 0;
         isDone = false;
+        if collectClosestPoses
+            closestPoses(episode,:) = state.q;
+        end
         if collectDiagnostics
             initialDistances(episode) = norm(state.target - state.pEE);
             closestDistances(episode) = initialDistances(episode);
@@ -68,7 +83,11 @@ function [results, diagnostics] = evaluateTD3Agent(env, agent, options)
             episodeReturn = episodeReturn + reward;
             minClearance = min(minClearance, min(state.obstacleClearances));
             if collectDiagnostics
-                closestDistances(episode) = min(closestDistances(episode), norm(state.target - state.pEE));
+                distance = norm(state.target - state.pEE);
+                if collectClosestPoses && distance<closestDistances(episode)
+                    closestPoses(episode,:) = state.q;
+                end
+                closestDistances(episode) = min(closestDistances(episode),distance);
                 minimumMargins(episode) = min(minimumMargins(episode), minimumJointMargin(state));
             end
             if isDone
@@ -91,6 +110,12 @@ function [results, diagnostics] = evaluateTD3Agent(env, agent, options)
                 limits = state.params.jointLimits;
                 failedJoints{episode} = find(candidate < limits(:,1).' | candidate > limits(:,2).');
             end
+            if collectSelfCollisions && state.failureCode == 3
+                candidate = state.q;
+                candidate(1:7) = previousJoints + rawAction .* state.params.maxIncrement(:).';
+                pairs = rejectedSelfCollisions(state,candidate,episode);
+                selfCollisions = [selfCollisions; pairs]; %#ok<AGROW>
+            end
         end
     end
     if collectDiagnostics
@@ -99,6 +124,19 @@ function [results, diagnostics] = evaluateTD3Agent(env, agent, options)
             'VariableNames', {'Episode', 'InitialDistance_m', 'ClosestDistance_m', 'MinJointMargin_rad', ...
             'SaturationFraction', 'MeanAction', 'FinalAction', 'TerminalLimitJoints'});
     end
+end
+
+function pairs = rejectedSelfCollisions(state,candidate,episode)
+    robot = state.robot;
+    names = string([robot.BodyNames(:); {robot.BaseName}]);
+    [~, rejected] = checkCollision(robot,candidate, ...
+        SkippedSelfCollisions=state.params.skipPairs,Exhaustive="on");
+    [rows,columns] = find(triu(isnan(rejected),1));
+    [~, accepted] = checkCollision(robot,state.q, ...
+        SkippedSelfCollisions=state.params.skipPairs,Exhaustive="on");
+    distance = accepted(sub2ind(size(accepted),rows,columns));
+    pairs = table(repmat(episode,numel(rows),1),names(rows),names(columns),distance, ...
+        VariableNames={'Episode','BodyA','BodyB','LastClearance_m'});
 end
 
 function distance = minimumJointMargin(state)

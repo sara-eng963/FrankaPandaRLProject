@@ -5,6 +5,7 @@
 %
 % Default: environmentMode = "diagnostic" (the original fixed interface fixture).
 % Set environmentMode = "training" before running for randomized resets.
+% Set environmentMaxScenarioAttempts to override the training reset retry limit.
 % Both modes expose 21 normalized observations and seven actions in [-1,1].
 
 %% 1. Robot and Project Setup
@@ -57,6 +58,9 @@ if environmentMode=="training"
     envParams.obstacleSamplingMode = "mixed";
     envParams.armSamplingProbability = 0.5;
     envParams.maxScenarioAttempts = 10;
+    if exist('environmentMaxScenarioAttempts', 'var')
+        envParams.maxScenarioAttempts = environmentMaxScenarioAttempts;
+    end
     envParams.recordScenarioDiagnostics = false;
     envParams.recordObstacleSamplingGeometry = false;
 end

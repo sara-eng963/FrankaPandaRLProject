@@ -199,6 +199,141 @@ distant-sphere goals. The active runs ended in 12 collisions. The distant runs
 ended in three collisions, seven joint-limit violations, one timeout and one
 success. These results establish the standalone training baseline.
 
+### Short reaches with hindsight replay
+
+`trainTD3Hindsight` continues a standalone stage 1 or stage 2 checkpoint with
+its original replay. It adds experiences whose goals are later positions
+reached by the arm in the same recorded episode. The joint actions and physical
+transitions are retained, and the goal-dependent reward and success flag are
+recomputed. Original collision and joint-limit failures remain in replay.
+
+```matlab
+output = fullfile(pwd, "Training_Results", "TD3", "Hindsight_FirstRun");
+mkdir(output);
+report = trainTD3Hindsight(Checkpoint=stage2Checkpoint, OutputDirectory=output);
+```
+
+Set `stage2Checkpoint` to the path of a standalone `stage-2.mat`. Each training
+block saves a checkpoint and evaluates short reaches. The promotion gate
+requires at least 10 of 12 successes and at most one collision, joint-limit
+violation, or invalid action on both development and a fresh audit.
+
+The first hindsight run added 6,047 simulator interactions. The selected
+checkpoint reached 3 of 12 development goals. On a fresh bank it reached 0 of
+12 goals, versus 1 of 12 for the starting checkpoint. All 12 trained rollouts
+ended at a joint limit, and median final goal error fell from 370 mm to 139 mm.
+The promotion gate held training at the short-reaching stage.
+
+A saved hindsight checkpoint can continue with the same replay history. Set
+`Joint5RewardWeight` and `Joint5MarginRad` to add a quadratic training cost
+inside the specified clearance from either joint-5 limit. The trainer applies
+the reward difference to existing replay, and both arms of the comparison use
+the standard simulator for evaluation.
+
+In the matched short-reach trial, each reward reached 2 of 12 fresh targets.
+The original reward produced five collisions and five joint-7 violations.
+The extra joint-5 cost produced ten joint-7 violations and zero collisions.
+The starting checkpoint reached zero targets and hit joint 5 in all twelve
+cases. The joint-7 violations occurred at steps 200 through 246, beyond the
+150-step short-reach training horizon. Both trained policies missed the
+short-reach promotion gate.
+
+Set `MatchAuditHorizon=true` to train with the 400-step evaluation horizon.
+When extending a shorter run, the trainer converts recorded early timeouts
+to replay truncations. Validated joint-limit and collision failures retain
+their terminal status. `Joint7RewardWeight` and `Joint7MarginRad` add the
+same clearance cost to joint 7.
+
+Use `SelfClearancePairs=["panda_link5" "panda_link7"]`,
+`SelfClearanceMarginM=0.035`, and `SelfClearanceWeight=0.40` to reproduce the
+targeted clearance trial. Each accepted step within 35 mm of the selected
+link pair incurs a quadratic cost based on the simulator's collision geometry.
+The trainer applies the same cost to the corresponding checkpoint replay poses.
+`evaluateTD3Agent` can return the body pairs involved in failed commands and
+their last accepted clearances. All ten collisions in the 400-step pilot's
+fresh audit involved links 5 and 7.
+
+The 35 mm trial added 6,007 simulator interactions. Its selected checkpoint
+reached 4 of 12 development targets with zero collisions and eight joint-limit
+violations. On a fresh set of 12 short reaches, the starting actor reached two
+targets and self-collided ten times. The selected actor reached six targets,
+with zero collisions and six joint-5 limit violations. Median final error fell
+from 79 mm to 58 mm. Joint 5 also accounted for all eight development failures.
+The short-reach promotion gate remains unmet.
+
+To give the actor more practice in a difficult goal direction, configure
+`ReachFocusDirection` as a Cartesian column vector, `ReachFocusFraction` as
+the share of focused training resets, and `ReachFocusHalfAngleDeg` as the
+cone half-angle. Focused short reaches sample new start and goal poses using
+the same endpoint checks. Development and audit scenes use the standard
+short-reach distribution.
+
+In the directional trial, half the training resets focused on a 60-degree
+cone around negative X. The selected actor passed development after 6,011 new
+interactions, reaching 12 of 12 targets without hard failures. On the fresh
+standard audit it reached 11 of 12, with one collision and zero joint-limit
+violations. The starting actor reached 5 of 12 with seven joint-5 limit
+violations. Within the cone, the result improved from zero of four reaches
+to four of four. The short-reach gate passed.
+
+A separate audit of 12 new scenes within the negative-X cone went from zero
+of 12 reaches and 12 joint-5 limit violations to 12 of 12 reaches with zero
+hard failures. The one collision in the standard audit involved links 5 and 7.
+
+### Medium reaches with short-reach retention
+
+Set `Stage=2` in `trainTD3Hindsight` and resume from a checkpoint that passed the
+short-reach gate. The sampler draws 70% medium reaches at 42–130 mm and 30%
+short reaches at 23–58 mm. Directional focus still applies to short training
+resets. The trainer grows the replay buffer when needed to preserve all
+existing and budgeted transitions.
+
+Development and fresh audit each use two independently seeded banks of 12
+scenes. Both distance ranges must reach at least 10 targets with at most one
+hard failure on both evaluations. The audit report saves the starting and
+trained results for each range, along with the scenes and collision diagnostics.
+
+The first mixed-distance trial added 8,301 interactions. Its best trained
+checkpoint reached 6 of 12 medium and 4 of 12 short goals on the fresh audit.
+The starting checkpoint reached 9 medium and 11 short goals on the same
+scenes. The training trial missed the promotion gate. Use a positive
+`ActorLearnRate` to override the checkpoint's actor learning rate when
+testing a smaller update size.
+
+A second trial restarted from the same actor with its learning rate reduced
+from 0.0002 to 0.00002. After 4,309 interactions, the selected actor reached
+2 of 12 medium goals and 5 of 12 short goals on its fresh audit. The starting
+actor reached 9 medium and 12 short goals on those scenes. On the first
+medium audit, two of the starting actor's failed episodes came within 21 mm
+of the target before moving more than 110 mm away and hitting a joint limit
+or self-colliding. The short-reach checkpoint remains the starting point.
+
+### Recovery starts near the target
+
+`collectTD3RecoveryScenes` runs the greedy actor on independently seeded
+medium reaches and records the closest accepted pose from qualifying missed
+goals. A recovery pose must be outside the success radius and within 40 mm
+of the original goal, with valid workspace bounds, joint margins and collision
+geometry. Each selected rollout contributes its start pose and original scene.
+
+Pass the collected scenes as `RecoveryScenes` to `trainTD3Hindsight` and set
+`RecoveryFraction` to mix them into live resets. Training perturbs the seven arm
+joints within 0.025 rad when the resulting start passes the same checks. The
+actor generates every action from the reset onward. The standard development
+and audit banks continue to sample short and medium reaches independently.
+
+The first recovery trial used 13 starts and a 35% recovery reset share. After
+4,420 interactions, the selected actor reached 11 of 12 medium goals on the
+fresh audit, up from 7 of 12 for the starting actor, with zero self-collisions
+and one joint-limit violation. Its short audit reached 10 of 12 with two
+joint-limit violations. Development reached 9 medium and 7 short goals out
+of 12 each. The combined promotion gate remains unmet.
+
+On 12 independently collected recovery starts, the starting actor reached
+zero goals and the selected actor reached all 12 with zero hard failures.
+All three failures in the selected actor's standard fresh audits were joint-7
+limit violations.
+
 ## Historical waypoint planner demo
 
 On the `TD3` branch, run this from the repository root in MATLAB.

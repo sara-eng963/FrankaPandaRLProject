@@ -65,13 +65,17 @@ function [NextObs, Reward, IsDone, LoggedSignals] = ...
     %% 3. Check Collisions
 
     obstacleRewardEnabled = isfield(w,'obstacleWeight') && w.obstacleWeight > 0;
+    selfRewardEnabled = isfield(p,'selfClearance');
     linkObservations = isfield(p,'linkClearanceObservations') && p.linkClearanceObservations;
     if linkObservations
         assert(obstacleRewardEnabled && isfield(LoggedSignals,'obstacleClearances'), ...
             'SAC:ClearanceObservation','Link observations require C13 reward distances and an initialized cache.');
     end
     if failureCode == 0
-        if obstacleRewardEnabled
+        if selfRewardEnabled
+            [isColliding,clearances,selfClearances] = collision.checkRobotCollision( ...
+                LoggedSignals.robot, qCandidate, LoggedSignals.obstacle, p.skipPairs);
+        elseif obstacleRewardEnabled
             [isColliding,clearances] = collision.checkRobotCollision( ...
                 LoggedSignals.robot, qCandidate, ...
                 LoggedSignals.obstacle, p.skipPairs);
@@ -139,6 +143,11 @@ function [NextObs, Reward, IsDone, LoggedSignals] = ...
             nearest = min(q-limits(:,1),limits(:,2)-q);
             Reward = Reward - w.jointLimitWeight * ...
                 sum(max(0,1-nearest/w.jointLimitMarginRad).^2);
+        end
+
+        if selfRewardEnabled && failureCode == 0
+            profile = p.selfClearance;
+            Reward = Reward - collision.selfClearanceCost(selfClearances(profile.indices),profile);
         end
 
         IsDone = success || timeout;

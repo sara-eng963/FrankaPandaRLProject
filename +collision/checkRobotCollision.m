@@ -1,4 +1,4 @@
-function [isColliding, obstacleClearances] = checkRobotCollision(robot, q, obstacle, skipPairs)
+function [isColliding, obstacleClearances, selfClearances] = checkRobotCollision(robot, q, obstacle, skipPairs)
 %CHECKROBOTCOLLISION Check robot self-collision and obstacle collision.
 %
 % Inputs:
@@ -13,6 +13,8 @@ function [isColliding, obstacleClearances] = checkRobotCollision(robot, q, obsta
 %   obstacleClearances - Optional body-to-world-sphere distances [m], in
 %       BodyNames order followed by the base. Inf means absent geometry;
 %       NaN indicates collision and is never converted to a safe clearance.
+%   selfClearances - Optional square matrix of body-to-body distances [m]
+%       in the same order. Skipped pairs have infinite clearance.
 %
 % Notes:
 %   - Checks all robot bodies with collision geometry.
@@ -37,6 +39,9 @@ function [isColliding, obstacleClearances] = checkRobotCollision(robot, q, obsta
     assert(isequal(size(separationDist),[robot.NumBodies+1 worldColumn]), ...
         'Unexpected robot/world separation-distance layout.');
     obstacleClearances = separationDist(:,worldColumn);
+    if nargout >= 3
+        selfClearances = separationDist(:,1:worldColumn-1);
+    end
     assert(all(isnan(obstacleClearances) | obstacleClearances >= 0), ...
         'Invalid negative obstacle separation distance.');
     % Positive Inf contributes zero to the linear penalty. Keep NaNs and
