@@ -1,5 +1,12 @@
-function valid = validTD3RecoveryPose(state,scene,sphere)
+function valid = validTD3RecoveryPose(state,scene,sphere,mode)
 %VALIDTD3RECOVERYPOSE Check the distance, joint margin and collision geometry.
+
+    arguments
+        state (1,1) struct
+        scene (1,1) struct
+        sphere (1,1) collisionSphere
+        mode (1,1) string {mustBeMember(mode,["goal" "obstacle" "blocked"])} = "goal"
+    end
 
     p = state.params;
     limits = p.jointLimits;
@@ -14,7 +21,16 @@ function valid = validTD3RecoveryPose(state,scene,sphere)
     distance = norm(scene.target(:)-position);
     box = p.workspaceBox;
     positions = [position scene.target(:)];
-    valid = distance>p.positionTolerance && distance<=0.040 && ...
-        all(positions>=box(:,1) & positions<=box(:,2),'all') && ...
-        ~collision.checkRobotCollision(state.robot,scene.q,sphere,p.skipPairs);
+    valid = distance>p.positionTolerance && all(positions>=box(:,1) & positions<=box(:,2),'all');
+    if ~valid
+        return;
+    end
+    if mode=="obstacle"
+        [hit,clearances] = collision.checkRobotCollision(state.robot,scene.q,sphere,p.skipPairs);
+        clearance = min(clearances);
+        valid = ~hit && clearance>=0.008 && clearance<=0.020;
+    else
+        valid = (mode=="blocked" || distance<=0.040) && ...
+            ~collision.checkRobotCollision(state.robot,scene.q,sphere,p.skipPairs);
+    end
 end

@@ -6,6 +6,11 @@ function [env, bank] = createTD3StandaloneCurriculum(source, options)
 %   MatchAuditHorizon, clearance costs and directional focus apply to live
 %   training. Directional focus selects a cone for a share of short reaches.
 %   RecoveryScenes can supply perturbed starts near their original targets.
+%   ObstacleRecoveryScenes can supply accepted starts before sphere contact.
+%   BlockedScenes can supply full tasks with an obstructed distant-policy route.
+%   SphereClearanceProgressWeight rewards gains in nearby arm clearance.
+%   ShortReachFraction sets the short share of ordinary Stage 2 resets.
+%   OffsetDistanceRangeM and OffsetStartClearanceM customize Stage 3.
 
     arguments
         source (1,1) rl.env.rlFunctionEnv
@@ -17,6 +22,7 @@ function [env, bank] = createTD3StandaloneCurriculum(source, options)
         options.Joint5MarginRad (1,1) double {mustBePositive,mustBeFinite} = 2.25
         options.Joint7RewardWeight (1,1) double {mustBeNonnegative,mustBeFinite} = 0
         options.Joint7MarginRad (1,1) double {mustBePositive,mustBeFinite} = 2.0
+        options.Joint7ActionWeight (1,1) double {mustBeNonnegative,mustBeFinite} = 0
         options.SelfClearancePairs (:,2) string = strings(0,2)
         options.SelfClearanceWeight (1,1) double {mustBeNonnegative,mustBeFinite} = 0
         options.SelfClearanceMarginM (1,1) double {mustBePositive,mustBeFinite} = 0.035
@@ -25,6 +31,17 @@ function [env, bank] = createTD3StandaloneCurriculum(source, options)
         options.ReachFocusHalfAngleDeg (1,1) double {mustBePositive,mustBeLessThanOrEqual(options.ReachFocusHalfAngleDeg,180)} = 60
         options.RecoveryScenes struct = struct([])
         options.RecoveryFraction (1,1) double {mustBeInRange(options.RecoveryFraction,0,1)} = 0
+        options.ObstacleRecoveryScenes struct = struct([])
+        options.ObstacleRecoveryFraction (1,1) double {mustBeInRange(options.ObstacleRecoveryFraction,0,1)} = 0
+        options.BlockedScenes struct = struct([])
+        options.BlockedFraction (1,1) double {mustBeInRange(options.BlockedFraction,0,1)} = 0
+        options.SphereClearanceProgressWeight (1,1) double {mustBeNonnegative,mustBeFinite} = 0
+        options.SphereClearanceProgressMarginM (1,1) double {mustBePositive,mustBeFinite} = 0.030
+        options.ShortReachFraction (1,1) double {mustBeInRange(options.ShortReachFraction,0,1)} = 0.30
+        options.OffsetDistanceRangeM (1,2) double {mustBePositive,mustBeFinite} = [0.10 0.22]
+        options.OffsetStartClearanceM (1,1) double {mustBeNonnegative,mustBeFinite} = 0.004
+        options.OffsetLateralRadiusRange (1,2) double {mustBePositive,mustBeFinite} = [1.10 1.70]
+        options.OffsetPlacementAttempts (1,1) double {mustBeInteger,mustBePositive,mustBeFinite} = 1
     end
 
     template = source.Info;
@@ -32,16 +49,26 @@ function [env, bank] = createTD3StandaloneCurriculum(source, options)
         ~any(isfield(template.params,{'startJointRanges','ikSolver','obstacleFractionRange','rrt'})), ...
         'TD3:StandaloneSource','Use the diagnostic shared environment.');
     stream = RandStream('mt19937ar','Seed',options.Seed);
+    offset = struct('distanceRange',options.OffsetDistanceRangeM,'startClearance',options.OffsetStartClearanceM, ...
+        'lateralRadiusRange',options.OffsetLateralRadiusRange,'placementAttempts',options.OffsetPlacementAttempts);
+    if options.Stage==3
+        assert(offset.distanceRange(1)>template.params.positionTolerance && ...
+            offset.distanceRange(1)<offset.distanceRange(2), ...
+            'TD3:OffsetRange','Choose an increasing offset distance range beyond the success tolerance.');
+        assert(offset.lateralRadiusRange(1)<=offset.lateralRadiusRange(2), ...
+            'TD3:OffsetLateralRange','Choose ordered lateral offset bounds in sphere radii.');
+    end
     bank = struct('q',{},'target',{},'center',{},'radius',{});
     if options.NumCases > 0
         for index = 1:options.NumCases
-            bank(index) = sampleScene(template,stream,options.Stage);
+            bank(index) = sampleScene(template,stream,options.Stage,offset);
         end
         env = createTD3EvaluationEnvironment(source,Scenarios=bank,Seed=options.Seed);
         return;
     end
 
     stageWeights = [1 0 0 0; 0.30 0.70 0 0; 0.10 0.25 0.65 0; 0.05 0.15 0.25 0.55];
+    stageWeights(2,1:2) = [options.ShortReachFraction,1-options.ShortReachFraction];
     stageCumulative = cumsum(stageWeights(options.Stage,:));
     focusDirection = options.ReachFocusDirection;
     focusAlignment = cosd(options.ReachFocusHalfAngleDeg);
@@ -49,8 +76,20 @@ function [env, bank] = createTD3StandaloneCurriculum(source, options)
         assert(norm(focusDirection)>0,'TD3:ReachFocusDirection','Specify a nonzero reach focus direction.');
         focusDirection = focusDirection/norm(focusDirection);
     end
+    obstacleCutoff = options.BlockedFraction+options.ObstacleRecoveryFraction;
+    fixedFraction = obstacleCutoff+options.RecoveryFraction;
+    assert(fixedFraction<=1,'TD3:RecoveryFraction','The combined scene-bank share cannot exceed one.');
+    if options.BlockedFraction>0
+        assert(options.Stage==3 && ~isempty(options.BlockedScenes) && ...
+            all(isfield(options.BlockedScenes,'center')) && all(any([options.BlockedScenes.center]~=3,1)), ...
+            'TD3:BlockedScenes','Stage 3 blocked starts require a bank of active-sphere scenes.');
+        validateRecoveryScenes(template,options.BlockedScenes,"blocked");
+    end
     if options.RecoveryFraction > 0
-        validateRecoveryScenes(template,options.RecoveryScenes);
+        validateRecoveryScenes(template,options.RecoveryScenes,"goal");
+    end
+    if options.ObstacleRecoveryFraction > 0
+        validateRecoveryScenes(template,options.ObstacleRecoveryScenes,"obstacle");
     end
     if ~options.MatchAuditHorizon
         template.params.maxSteps = 150 + 15*(options.Stage-1);
@@ -72,29 +111,54 @@ function [env, bank] = createTD3StandaloneCurriculum(source, options)
     joints = [5;7];
     weights = [options.Joint5RewardWeight;options.Joint7RewardWeight];
     margins = [options.Joint5MarginRad;options.Joint7MarginRad];
-    if any(weights>0)
-        stepFcn = @stepWithJointCost;
+    clearanceWeight = options.SphereClearanceProgressWeight;
+    clearanceMargin = options.SphereClearanceProgressMarginM;
+    if clearanceWeight>0
+        assert(clearanceMargin<=template.params.linkClearanceMapping.NormalizationDistance, ...
+            'TD3:SphereClearanceProgressMargin','The reward margin must fit within the observed clearance range.');
+    end
+    if any(weights>0) || options.Joint7ActionWeight>0 || clearanceWeight>0
+        stepFcn = @stepWithTrainingReward;
     end
     env = rlFunctionEnv(getObservationInfo(source),getActionInfo(source),stepFcn,@resetScene);
     reset(stream);
 
-    function [observation,reward,done,state] = stepWithJointCost(action,state)
+    function [observation,reward,done,state] = stepWithTrainingReward(action,state)
+        if clearanceWeight>0
+            % The verified observation groups cover every body except the fixed base.
+            beforeM = min(state.obstacleClearances(1:template.robot.NumBodies));
+        end
         [observation,reward,done,state] = sharedStep(action,state);
         if state.failureCode==0
             reward = reward-td3JointProximityCost(observation(joints),template.params.jointLimits(joints,:), ...
                 weights,margins);
+            if options.Joint7ActionWeight>0
+                reward = reward-options.Joint7ActionWeight*double(action(7))^2;
+            end
+            if clearanceWeight>0
+                afterM = min(state.obstacleClearances(1:template.robot.NumBodies));
+                reward = reward+td3SphereClearanceProgress(beforeM,afterM,clearanceWeight,clearanceMargin);
+            end
         end
     end
 
     function [observation,state] = resetScene()
-        if options.RecoveryFraction>0 && rand(stream)<options.RecoveryFraction
-            scene = sampleRecoveryScene(template,stream,options.RecoveryScenes);
+        resetDraw = 1;
+        if fixedFraction>0
+            resetDraw = rand(stream);
+        end
+        if resetDraw<options.BlockedFraction
+            scene = options.BlockedScenes(randi(stream,numel(options.BlockedScenes)));
+        elseif resetDraw<obstacleCutoff
+            scene = sampleRecoveryScene(template,stream,options.ObstacleRecoveryScenes,"obstacle");
+        elseif resetDraw<fixedFraction
+            scene = sampleRecoveryScene(template,stream,options.RecoveryScenes,"goal");
         else
             level = find(rand(stream) <= stageCumulative,1);
             if level==1 && options.ReachFocusFraction>0 && rand(stream)<options.ReachFocusFraction
-                scene = sampleScene(template,stream,level,focusDirection,focusAlignment);
+                scene = sampleScene(template,stream,level,offset,focusDirection,focusAlignment);
             else
-                scene = sampleScene(template,stream,level);
+                scene = sampleScene(template,stream,level,offset);
             end
             if level>=3 && rand(stream)<0.20
                 scene.center = [3;3;3];
@@ -109,7 +173,7 @@ function [env, bank] = createTD3StandaloneCurriculum(source, options)
     end
 end
 
-function validateRecoveryScenes(state,scenes)
+function validateRecoveryScenes(state,scenes,mode)
     assert(~isempty(scenes) && all(isfield(scenes,{'q','target','center','radius'})), ...
         'TD3:RecoveryScenes','Supply recovery start joints, Cartesian targets and sphere geometry.');
     for index = 1:numel(scenes)
@@ -118,18 +182,22 @@ function validateRecoveryScenes(state,scenes)
         validateattributes(scene.target,{'numeric'},{'size',[3 1],'real','finite'});
         validateattributes(scene.center,{'numeric'},{'numel',3,'real','finite'});
         validateattributes(scene.radius,{'numeric'},{'scalar','positive','real','finite'});
-        assert(isequal(scene.q(8:9),state.q(8:9)) && validTD3RecoveryPose(state,scene,recoverySphere(scene)), ...
-            'TD3:RecoveryStart','Each recovery start must satisfy the near-goal pose checks.');
+        assert(isequal(scene.q(8:9),state.q(8:9)) && validTD3RecoveryPose(state,scene,recoverySphere(scene),mode), ...
+            'TD3:RecoveryStart','Each recovery start must satisfy its pose checks.');
     end
 end
 
-function scene = sampleRecoveryScene(state,stream,scenes)
+function scene = sampleRecoveryScene(state,stream,scenes,mode)
     scene = scenes(randi(stream,numel(scenes)));
     sphere = recoverySphere(scene);
+    jitter = 0.025;
+    if mode=="obstacle"
+        jitter = 0.008;
+    end
     for attempt = 1:12
         candidate = scene;
-        candidate.q(1:7) = scene.q(1:7) + 0.025*(2*rand(stream,1,7)-1);
-        if validTD3RecoveryPose(state,candidate,sphere)
+        candidate.q(1:7) = scene.q(1:7) + jitter*(2*rand(stream,1,7)-1);
+        if validTD3RecoveryPose(state,candidate,sphere,mode)
             scene = candidate;
             return;
         end
@@ -142,16 +210,17 @@ function sphere = recoverySphere(scene)
     sphere.Pose = trvec2tform(scene.center(:).');
 end
 
-function scene = sampleScene(state,stream,level,focusDirection,focusAlignment)
+function scene = sampleScene(state,stream,level,offset,focusDirection,focusAlignment)
     arguments
         state
         stream
         level
+        offset
         focusDirection = zeros(3,1)
         focusAlignment = -1
     end
     p = state.params;
-    distanceRange = [0.023 0.058; 0.042 0.13; 0.10 0.22; 0.13 0.28];
+    distanceRange = [0.023 0.058; 0.042 0.13; offset.distanceRange; 0.13 0.28];
     radiusRange = [0.018 0.028; 0.023 0.037];
     qCenter = [0 -0.60 0 -2.42 0 1.95 0.785 state.q(8:9)];
     startWidth = (0.07 + 0.035*level)*[1.5 1 1.2 1 1 1 1.4];
@@ -161,6 +230,12 @@ function scene = sampleScene(state,stream,level,focusDirection,focusAlignment)
     distantSphere.Pose = trvec2tform(far.');
     lower = p.jointLimits(:,1).' + 0.14;
     upper = p.jointLimits(:,2).' - 0.14;
+    minimumClearance = 0.004;
+    placementAttempts = 1;
+    if level==3
+        minimumClearance = offset.startClearance;
+        placementAttempts = offset.placementAttempts;
+    end
     for startAttempt = 1:64
         qStart = qCenter;
         qStart(1:7) = qStart(1:7) + startWidth.*(2*rand(stream,1,7)-1);
@@ -193,16 +268,23 @@ function scene = sampleScene(state,stream,level,focusDirection,focusAlignment)
                 end
             else
                 range = radiusRange(level-2,:);
-                radius = range(1)+diff(range)*rand(stream);
-                center = obstacleCenter(stream,origin,delta/distance,distance,radius,level);
-                if ~inWorkspace(center-radius,p.workspaceBox) || ~inWorkspace(center+radius,p.workspaceBox)
-                    continue;
+                accepted = false;
+                for placement = 1:placementAttempts
+                    radius = range(1)+diff(range)*rand(stream);
+                    center = obstacleCenter(stream,origin,delta/distance,distance,radius,level,offset.lateralRadiusRange);
+                    if ~inWorkspace(center-radius,p.workspaceBox) || ~inWorkspace(center+radius,p.workspaceBox)
+                        continue;
+                    end
+                    sphere = collisionSphere(radius);
+                    sphere.Pose = trvec2tform(center.');
+                    [startHit,startClearance] = collision.checkRobotCollision(state.robot,qStart,sphere,p.skipPairs);
+                    if ~startHit && min(startClearance)>=minimumClearance && ...
+                            ~collision.checkRobotCollision(state.robot,qGoal,sphere,p.skipPairs)
+                        accepted = true;
+                        break;
+                    end
                 end
-                sphere = collisionSphere(radius);
-                sphere.Pose = trvec2tform(center.');
-                [startHit,startClearance] = collision.checkRobotCollision(state.robot,qStart,sphere,p.skipPairs);
-                if startHit || min(startClearance)<0.004 || ...
-                        collision.checkRobotCollision(state.robot,qGoal,sphere,p.skipPairs)
+                if ~accepted
                     continue;
                 end
             end
@@ -213,12 +295,12 @@ function scene = sampleScene(state,stream,level,focusDirection,focusAlignment)
     error('TD3:StandaloneSampling','Endpoint sampling exhausted in stage %d.',level);
 end
 
-function center = obstacleCenter(stream,origin,direction,distance,radius,level)
+function center = obstacleCenter(stream,origin,direction,distance,radius,level,lateralRadiusRange)
     lateral = randn(stream,3,1);
     lateral = lateral-direction*dot(direction,lateral);
     lateral = lateral/max(eps,norm(lateral));
     if level==3
-        shift = radius*(1.10+0.60*rand(stream));
+        shift = radius*(lateralRadiusRange(1)+diff(lateralRadiusRange)*rand(stream));
     else
         shift = radius*0.40*rand(stream);
     end

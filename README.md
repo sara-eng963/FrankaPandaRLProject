@@ -327,12 +327,182 @@ The first recovery trial used 13 starts and a 35% recovery reset share. After
 fresh audit, up from 7 of 12 for the starting actor, with zero self-collisions
 and one joint-limit violation. Its short audit reached 10 of 12 with two
 joint-limit violations. Development reached 9 medium and 7 short goals out
-of 12 each. The combined promotion gate remains unmet.
+of 12 each. The combined promotion gate remained unmet.
 
 On 12 independently collected recovery starts, the starting actor reached
 zero goals and the selected actor reached all 12 with zero hard failures.
 All three failures in the selected actor's standard fresh audits were joint-7
 limit violations.
+
+For Stage 2, `ShortReachFraction` sets the short share of ordinary resets.
+`RecoveryFraction=0.20` and `ShortReachFraction=0.4375` give an overall mix of
+45% medium reaches, 35% short reaches and 20% recovery starts.
+
+With this mix, the first continuation passed development after 1,387
+interactions with 12 medium and 11 short reaches out of 12 each. On fresh
+scenes, it reached 9 medium and 11 short goals. The starting actor reached
+11 medium and 7 short goals on the same scenes. All four failures in the
+trained fresh audits hit joint 7, leaving the combined gate unmet.
+
+Raising the joint-7 proximity cost from 0.55 to 0.75 shifted the fresh
+failures to self-collisions. The best checkpoint from the 4,971-interaction
+trial reached 3 medium and 10 short goals out of 12 each, with 11 collisions
+and zero joint-limit violations across both banks.
+
+`Joint7ActionWeight` applies a quadratic reward cost to the normalized joint-7
+command on accepted training steps. The trainer applies the cost difference to
+saved replay. The command still goes directly to the shared simulator.
+
+With `Joint7ActionWeight=0.08`, the 4,952-interaction continuation reached
+10 medium and 12 short goals out of 12 each on the fresh audit, up from
+9 and 11 for its starting checkpoint. Its two medium failures were both
+link-5/link-7 contacts. It reached 8 medium and 12 short goals in development,
+with the same body pair involved in all four failures.
+
+An additional retained-actor confirmation reached 24 of 24 short goals
+without hard failures and 20 of 24 medium goals with four collisions. The
+medium result met the success target for the larger bank and
+exceeded its two-hard-failure limit.
+
+The continuation with the self-clearance margin reduced from 35 mm to 15 mm
+passed the combined reaching gate after 4,223 interactions. Development
+reached 11 medium and 12 short goals. The fresh audit reached all 24 goals
+without collisions or joint-limit violations.
+
+### Offset-obstacle training
+
+Set `Stage=3` in `trainTD3Hindsight` after passing the combined reaching gate.
+Stage 3 adds offset spheres to the live curriculum. Development and fresh
+audit keep the short and medium banks and add a matched offset-reach pair.
+Each pair uses the same start joints, target and sphere radius in both
+conditions. The second condition moves the sphere to `[3;3;3]`.
+
+The first offset-obstacle run recorded 4,241 interactions. The selected actor
+reached all 12 short and all 12 medium goals in the fresh audit. On the matched
+offset goals it reached 11 of 12 with the sphere distant and zero of 12 with
+the sphere active. The active trials had ten sphere contacts and two joint-limit
+violations. At the end of training, active-sphere experience made up 4.57% of
+replay and one of 50 active training episodes reached its goal. The offset
+promotion gate remains unmet.
+
+For a gentler Stage 3 start, set `OffsetDistanceRangeM=[0.042 0.130]`,
+`OffsetStartClearanceM=0.020` and `OffsetLateralRadiusRange=[2.0 3.5]`.
+`OffsetPlacementAttempts=16` lets the sampler retry sphere placement for
+each valid start and goal pair.
+This keeps goals in the medium-reach range and starts with at least 20 mm
+of robot-to-sphere clearance. The offset development and audit banks use
+the same geometry settings as training.
+
+`ReplayAnchorTransitions=7000` starts the run from the latest complete
+hindsight batches containing at least 7,000 transitions when available.
+The source checkpoint retains its full buffer. The new checkpoint stores
+the reduced replay and the number of earlier simulator steps omitted from it,
+so the same agent can resume with its optimizer and cumulative step count.
+
+In the first gentler trial, the starting actor reached 7 of 12 fresh active
+goals and all 12 matched distant goals. Its selected continuation reached
+5 active and 1 distant goal out of 12 each. Ordinary reaching regressed
+on both fresh banks. The full 6,433-step run ended with 12.78% active-sphere
+replay and 10 successes in 34 active training episodes.
+
+`WarmupCriticsFirstBlock=true` uses the first interaction block for critic
+updates while the actor supplies simulator actions. The trainer checks that
+the critic changed and the actor parameters stayed identical. Subsequent blocks
+use `PolicyUpdateFrequency` when supplied and qualify the checkpoint using
+development and fresh audit results.
+
+The conservative retry kept 21,532 reaching transitions and used a
+1,203-interaction critic-only warm-up, followed by an actor update every
+eight critic batches. Its selected checkpoint came from the 2,600-step
+block of a 5,946-step run. In the fresh paired audit it reached 7 of 12
+active goals and 12 of 12 matched distant goals, up from 6 and 11 for
+the starting actor. Both ordinary reaching banks stayed at 12 of 12.
+The five active failures were sphere collisions, so the offset gate
+remains unmet.
+
+### Recovery before sphere contact
+
+`collectTD3ObstacleRecoveryScenes` records a collision-free joint pose from
+the approach to each qualifying sphere-only collision. It uses the last
+eligible pose with 10–19 mm of sphere clearance and keeps the original goal
+and obstacle geometry. The recovery bank stores poses and scenes from
+independently seeded rollouts. The actor supplies the actions during training.
+
+`ObstacleRecoveryScenes` and `ObstacleRecoveryFraction` mix these starts
+into training. The sampler perturbs the seven arm joints by up to 0.008 rad
+and accepts a variant only if it passes the workspace, joint and collision
+checks with 8–20 mm of sphere clearance. The standard evaluation still uses
+fresh offset, matched distant, short and medium scenes. An independently
+collected pre-contact bank can measure recovery from near an active sphere.
+
+The first run used 19 collected starts for 25% of live resets and trained
+for 4,831 simulator steps. The selected checkpoint reached 8 of 12 fresh
+active-sphere goals with four sphere contacts. The starting checkpoint
+reached 10 of 12 with two contacts. Both reached 12 of 12 in each of the
+matched distant, short and medium banks. Both policies hit the sphere in
+all 12 independent pre-contact starts. The selected checkpoint missed
+the promotion gate, so the starting checkpoint remains the candidate.
+
+### Training on changes in sphere clearance
+
+`SphereClearanceProgressWeight` sets the training reward per meter of gain
+in the minimum arm-link clearance. `SphereClearanceProgressMarginM` caps
+both the previous and new clearance before taking their difference. Losses
+in clearance reduce the reward. The fixed base is excluded from this
+reward, and the simulator still checks collisions against the full robot.
+The term applies to accepted nonfailure steps, including successful
+reaches. Existing replay, including hindsight copies, is rescored from its
+stored link-clearance observations when the reward changes. Evaluation
+uses the shared environment and its standard reward.
+
+The first trial used a coefficient of 75 per meter within 30 mm. It
+rescored 1,250 of 25,206 saved transitions and ran for 2,681 new simulator
+steps. On the fresh offset bank, the retained checkpoint reached 8 of 12
+goals with four sphere contacts. The selected trained checkpoint reached
+6 of 12 with five sphere contacts. Short and medium reaching without a
+nearby sphere each fell from 12 of 12 to 7 of 12. The trial missed the
+promotion gate.
+
+A continuation from the frozen-actor warm-up used one quarter of the saved
+actor learning rate (5e-6) and ran 1,114 more steps. On its separate offset
+bank, the retained and trained checkpoints reached 8 of 12 and 6 of 12
+goals, with four and five sphere contacts respectively. Both reached all
+12 goals in each of the three distant-sphere control banks. The trained
+checkpoint also missed the promotion gate.
+
+The additional audit grouped unseen offset scenes by actual reach distance.
+Both policies reached all eight short goals with the sphere active.
+The sphere intersected zero of the retained policy's short paths recorded
+with the sphere distant. In the medium group, it intersected three of those
+paths. The retained actor solved one of those three with the sphere active,
+and the trained actor solved zero. Both actors hit the sphere in all 12
+independent pre-contact starts. The retained checkpoint remains the candidate.
+
+### Training on obstructed reaches
+
+`selectTD3BlockedScenes` runs the greedy actor with the sphere distant and
+checks its accepted poses against the original sphere. A scene qualifies
+when the distant rollout reaches the goal and its path intersects the
+original sphere. The collector keeps the original start, goal and sphere
+for each selected scene. Training actions still come from TD3.
+
+`BlockedScenes` and `BlockedFraction` add these full scenes to training.
+`BlockedDevelopmentScenes` and `BlockedAuditScenes` supply separate
+12-case sets for selection and the final comparison. The trainer rejects
+overlapping targets. For each set, the distant control preserves the start,
+goal and sphere radius. The short and medium reaching checks run separately.
+
+The first experiment assigned 24 blocked scenes 60% of training resets
+and ran for 2,451 simulator steps. On 12 held-out blocked scenes, the
+selected checkpoint reached one goal with 11 sphere contacts. The
+retained checkpoint reached zero with 12 contacts. Both reached all
+12 goals in each of the matched distant, short and medium controls.
+The experimental checkpoint missed the promotion gate.
+
+On a second disjoint 12-scene blocked audit, both checkpoints reached
+one goal and hit the sphere in 11 cases. Both reached all 12 goals when
+the sphere was distant. The first audit's new detour had a minimum sampled
+clearance of 1.1 mm. The retained checkpoint remains the candidate.
 
 ## Historical waypoint planner demo
 

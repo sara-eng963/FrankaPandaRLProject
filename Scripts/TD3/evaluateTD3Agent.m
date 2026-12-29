@@ -1,4 +1,4 @@
-function [results, diagnostics, selfCollisions, closestPoses] = evaluateTD3Agent(env, agent, options)
+function [results, diagnostics, selfCollisions, closestPoses, obstacleApproaches] = evaluateTD3Agent(env, agent, options)
 %EVALUATETD3AGENT Evaluate the greedy policy in the shared Panda environment.
 %   results = evaluateTD3Agent(env, agent, NumEpisodes=10, Seed=2027)
 %   runs seeded resets and returns a table with one row per episode.
@@ -12,6 +12,7 @@ function [results, diagnostics, selfCollisions, closestPoses] = evaluateTD3Agent
 %   action summaries and the joints whose terminal commands exceed a limit.
 %   The third output lists pairs in self-collision at rejected commands.
 %   The fourth output records the accepted joints at closest approach.
+%   The fifth output records the last eligible pose in an obstacle-clearance band.
 %   SaturationFraction counts action components with magnitude >= 0.95.
 
     arguments
@@ -19,6 +20,7 @@ function [results, diagnostics, selfCollisions, closestPoses] = evaluateTD3Agent
         agent (1,1) rl.agent.rlTD3Agent
         options.NumEpisodes (1,1) double {mustBeFinite, mustBeInteger, mustBePositive} = 1
         options.Seed (1,1) double {mustBeInteger, mustBeInRange(options.Seed, 0, 4294967295)} = 2027
+        options.ObstacleSnapshotBandM (1,2) double {mustBePositive,mustBeFinite} = [0.010 0.019]
     end
 
     callerRng = rng;
@@ -33,6 +35,12 @@ function [results, diagnostics, selfCollisions, closestPoses] = evaluateTD3Agent
     collectDiagnostics = nargout >= 2;
     collectSelfCollisions = nargout >= 3;
     collectClosestPoses = nargout >= 4;
+    collectObstacleApproaches = nargout >= 5;
+    if collectObstacleApproaches
+        band = options.ObstacleSnapshotBandM;
+        assert(band(1)<=band(2),'TD3:ObstacleSnapshotBand','Choose ordered clearance bounds.');
+        obstacleApproaches = repmat(struct('q',[],'step',NaN,'clearance',NaN),options.NumEpisodes,1);
+    end
     if collectClosestPoses
         closestPoses = zeros(options.NumEpisodes,numel(env.Info.q));
     end
@@ -81,14 +89,21 @@ function [results, diagnostics, selfCollisions, closestPoses] = evaluateTD3Agent
             [observation, reward, isDone] = step(env, action{1});
             state = env.Info;
             episodeReturn = episodeReturn + reward;
-            minClearance = min(minClearance, min(state.obstacleClearances));
+            clearance = min(state.obstacleClearances);
+            minClearance = min(minClearance,clearance);
             if collectDiagnostics
                 distance = norm(state.target - state.pEE);
                 if collectClosestPoses && distance<closestDistances(episode)
                     closestPoses(episode,:) = state.q;
                 end
                 closestDistances(episode) = min(closestDistances(episode),distance);
-                minimumMargins(episode) = min(minimumMargins(episode), minimumJointMargin(state));
+                jointMargin = minimumJointMargin(state);
+                minimumMargins(episode) = min(minimumMargins(episode),jointMargin);
+                if collectObstacleApproaches && ~isDone && clearance>=band(1) && clearance<=band(2) && ...
+                        jointMargin>=0.14 && all(state.pEE>=state.params.workspaceBox(:,1) & ...
+                        state.pEE<=state.params.workspaceBox(:,2))
+                    obstacleApproaches(episode) = struct('q',state.q,'step',stepIndex,'clearance',clearance);
+                end
             end
             if isDone
                 break;
