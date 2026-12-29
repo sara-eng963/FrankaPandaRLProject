@@ -93,3 +93,20 @@ Frozen policy: full_focus_buf, 300,000 steps (frozen_policy.mat). Chosen on seed
 - Decided after seeing the seed-2027 result, so seed 2027 is no longer unseen for these runs. No information about its scenes or failed cases was used. Planned test: 100 scenes from seed 2029, once, for one policy chosen on seed 2028 scenes. Report both results.
 - New: 70% of each training batch is turned about the base axis by up to 0.5 rad (td3Rotate). Checked on 1,952 simulator moves: observation gap at most 0.0007, reward gap at most 0.0002, same endings. No extra simulator steps in training.
 - rot_1 = new_all settings + rotation. rot_2 = rot_1 with 2 network updates per step. smoke_9a/9b: resume exact. smoke_9c: defaults unchanged.
+- Both finished 2026-12-29 (175.0 and 202.6 min). Best on the 120 validation scenes: rot_1 88/120 (280k, 82 at 300k), rot_2 82/120 (300k).
+- Selection rule, written before scoring: most solved on the 300 holdout validation scenes (holdout + holdout2, seed 2028). full_focus_buf has 220/300 and stays eligible. Ties go to full_focus_buf.
+- 300 holdout validation scenes: rot_1 best (280k) 239 (80%), rot_2 best (300k) 221 (74%), rot_1 final 220 (73%), full_focus_buf 220 (73%). Winner by the rule: rot_1 best, frozen in results/test_2029 before any seed-2029 scene existed. Being the best of several, 239/300 is probably a little optimistic.
+- Test script secondTestTD3.m rehearsed on throwaway scenes (seed 9001).
+
+## SECOND TEST (run once, 2026-12-29 about 20:20, seed 2029, 100 scenes, unmodified shared environment)
+- rot_1 best (280,223 steps, one run from zero): 79/100 success, 9 collisions, 9 joint limits, 3 timeouts, final error 0.075 +/- 0.131 m, median 122 steps. With start clearance >= 0.03 m: 37/47.
+- Leakage check: 0 of 100 scenes among 4,610 used scenes, including the seed-2027 test. Toolbox export check on 10 validation scenes: 10/10 same outcomes.
+- This attempt was made after seeing the seed-2027 result (25/30), which stays the official one. The two scores come from different scenes; the 83% policy was not run on seed 2029 and rot_1 was not run on seed 2027.
+- Seed 2029 is now used and must not guide more tuning.
+
+## Diagnosis after the second test (2026-12-29 evening, seed 2028 validation scenes only, no training)
+- rot_1 best on holdout 1: 119/150. Of its 31 failures, 14 collisions (8 with more than 3 cm to the sphere, so most likely self-collisions), 13 joint limits (8 at joint 4), 4 timeouts.
+- 148/150 were solved by at least one of four agents (rot_1 best, rot_1 final, rot_2 best, full_focus_buf final); only 72/150 by all four.
+- Averaging those four actors' actions: 128/150 on holdout 1 (rot_1 119) and 129/150 on holdout 2 (rot_1 120), 257/300 in total. No far-from-sphere collisions, 2 joint limits, 25 timeouts. Averaging six agents: 129/150 on holdout 2.
+- Letting the critics choose between actors (ACE idea): 117/150. Stopping rot_1's joints at their limits: 123/150.
+- The average uses several networks and more than 300,000 training steps in total; disclose if used. Scripts: diag_ensemble.m, diag_mean.m. watchTD3.m replays saved test scenes for viewing only.

@@ -1,10 +1,22 @@
 # TD3 work: what changed and where it stands
 
-Covers 27 to 29 December 2026. Written 29 December, about 5:15 pm.
+Covers 27 to 29 December 2026. Updated 29 December, evening.
 
-## Result
+## Best agent so far: `rot_1`
 
-The finished TD3 agent solved **25 of 30 unseen test scenes (83%)** in the unmodified course environment (seed 2027, run once, policy frozen beforehand). On 300 larger validation scenes the same agent solved 220 (73%), so report both numbers.
+Files are in `results/test_2029/`: `td3_agent.mat` (standard MATLAB `rlTD3Agent`), `frozen_policy.mat` (raw weights), `config.mat` (its exact settings), the 100 test scenes and the results. Its training log is in `results/rot_1/`.
+
+- **Watch it:** in MATLAB, go to `Scripts/TD3` and run `watchTD3`. Use `watchTD3("new","failed")` for the scenes it failed and `watchTD3("old")` for the first agent.
+- **Check it:** `checkTD3Export('rot_1',10)` compares the MATLAB agent with the raw weights on validation scenes.
+- **Inputs:** the agent needs 30 inputs, the shared 21 plus the 9 from `td3Features.m`. `td3ReplayEnv.m` shows how to connect it.
+- **Retrain it:** use the `rot_1` settings in `start_rotation_runs.ps1` with a new run name, because the trainer will not overwrite an existing run. `start_td3.ps1` expects MATLAB at a fixed path, so change that first if needed.
+- **Do not tune on the test scenes** (seeds 2027 and 2029). Use seed 2028 for choosing between agents.
+
+It solved 79 of 100 test scenes and 239 of 300 validation scenes. See "Second attempt" below for how that compares with the first agent.
+
+## First agent: official seed-2027 result
+
+The first TD3 agent solved **25 of 30 unseen test scenes (83%)** in the unmodified course environment (seed 2027, run once, policy frozen beforehand). On 300 larger validation scenes the same agent solved 220 (73%), so report both numbers.
 
 | Final test | Value |
 |---|---|
@@ -93,11 +105,19 @@ Two later runs from zero (`new_all`, `new_clear`) used 120 validation scenes. On
 
 No test scene matched any of the 4,550 training and validation scenes. All runs use one training seed, so variation between seeds has not been measured.
 
-## Running now: a second attempt
+## Second attempt (finished 29 December, evening)
 
-Two new agents (`rot_1` and `rot_2`) are training from zero, 300k steps each. New idea: stored moves are also turned around the robot's base, so each move teaches several directions. This matched the simulator on 1,952 moves.
+Two new agents were trained from zero, 300k steps each. New idea: stored moves are also turned around the robot's base, so each move teaches several directions (`td3Rotate.m`). This matched the simulator on 1,952 moves.
 
-They were started after the 83% result was known, so they need a different test: one agent, chosen on validation, tested once on 100 scenes from seed 2029. The 83% stays the official result.
+| Agent | 300 validation scenes | Test |
+|---|---|---|
+| **`rot_1`, at 280k steps** | **239 (80%)** | **79 of 100 (seed 2029, run once)** |
+| `rot_2`, two updates per step | 221 (74%) | not tested |
+| the first agent (`full_focus_buf`) | 220 (73%) | 25 of 30 (seed 2027, run once) |
+
+`rot_1` failed 21 of its 100 test scenes: 9 collisions, 9 joint limits, 3 timeouts. It is a single run from zero, so its training is simpler to describe than the first agent's three parts. The inputs and training reward are the same as the first agent's.
+
+The two test scores come from different scenes, so they cannot be compared directly. This attempt was started after the 83% result was known; report both results and say so. The 83% stays the official seed-2027 result. The agent is in `results/test_2029/frozen_policy.mat`.
 
 ## Still to do
 
@@ -118,10 +138,12 @@ All paths are inside `Scripts/TD3/`.
 | `start_td3.ps1`, `start_new_runs.ps1`, `start_rotation_runs.ps1` | start or resume runs |
 | `buildTD3SceneBank.m`, `sampleSphereScene.m`, `resetScene.m`, `td3FixedTemplate.m` | create and load scenes |
 | `td3Features.m` | the 9 extra inputs |
-| `td3Rotate.m` | turning moves around the base (new runs only) |
+| `td3Rotate.m` | turning moves around the base (second attempt only) |
 | `branchTD3Checkpoint.m` | continue from another run's best policy |
 | `rolloutTD3.m`, `compareFinalistsTD3.m` | score policies on validation scenes |
 | `exportTD3Agent.m`, `td3ReplayEnv.m`, `checkTD3Export.m` | convert to `rlTD3Agent` and check it |
 | `finalTestTD3.m` | one-time final test |
+| `secondTestTD3.m` | one-time test on seed 2029 |
+| `watchTD3.m` | watch an agent in 3D on its test scenes |
 | `watch_td3.ps1` | live progress viewer |
-| `results/` | every run, the scenes, and `experiment_log.md` with the full history, including failed runs |
+| `results/` | the scenes, the main runs, and `experiment_log.md` with the full history, including failed runs |

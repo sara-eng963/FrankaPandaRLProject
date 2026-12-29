@@ -1,0 +1,17 @@
+[16:40:30] rot_1: 2000 full + 2000 reach training scenes, 120 + 30 validation scenes
+[16:44:45]  20085 steps   158 ep | train far 54 near NaN task NaN% | VAL reach 25/30 | VAL full  0/120 (coll 116, limit 4, timeout 0, med err 0.258) | Q 6.47 | 4 min
+[16:57:03]  40058 steps   380 ep | train far 91 near 12 task NaN% | VAL reach 29/30 | VAL full 39/120 (coll 64, limit 6, timeout 11, med err 0.158) | Q 5.68 | 17 min
+[17:09:57]  60046 steps   526 ep | train far 92 near 24 task 58% | VAL reach 29/30 | VAL full 56/120 (coll 37, limit 9, timeout 18, med err 0.030) | Q 5.16 | 29 min
+[17:21:56]  80002 steps   675 ep | train far 93 near 39 task 45% | VAL reach 30/30 | VAL full 71/120 (coll 34, limit 11, timeout 4, med err 0.020) | Q 4.86 | 41 min
+[17:34:17] 100022 steps   803 ep | train far 92 near 43 task 47% | VAL reach 28/30 | VAL full 74/120 (coll 30, limit 2, timeout 14, med err 0.020) | Q 4.71 | 54 min
+[17:47:09] 120192 steps   951 ep | train far 91 near 47 task 46% | VAL reach 30/30 | VAL full 75/120 (coll 23, limit 8, timeout 14, med err 0.019) | Q 4.28 | 67 min
+[17:59:38] 140042 steps  1083 ep | train far 95 near 54 task 52% | VAL reach 29/30 | VAL full 78/120 (coll 22, limit 9, timeout 11, med err 0.019) | Q 3.91 | 79 min
+[18:11:29] 160090 steps  1211 ep | train far 97 near 56 task 46% | VAL reach 28/30 | VAL full 83/120 (coll 24, limit 12, timeout 1, med err 0.019) | Q 3.83 | 91 min
+[18:23:50] 180136 steps  1348 ep | train far 97 near 55 task 46% | VAL reach 27/30 | VAL full 74/120 (coll 31, limit 8, timeout 7, med err 0.019) | Q 3.83 | 103 min
+[18:35:47] 200054 steps  1474 ep | train far 93 near 57 task 45% | VAL reach 29/30 | VAL full 72/120 (coll 33, limit 4, timeout 11, med err 0.019) | Q 3.81 | 115 min
+[18:47:55] 220239 steps  1589 ep | train far 88 near 49 task 47% | VAL reach 29/30 | VAL full 76/120 (coll 20, limit 10, timeout 14, med err 0.019) | Q 3.70 | 127 min
+[18:59:27] 240146 steps  1704 ep | train far 83 near 53 task 49% | VAL reach 28/30 | VAL full 84/120 (coll 21, limit 9, timeout 6, med err 0.019) | Q 3.68 | 139 min
+[19:11:41] 260168 steps  1820 ep | train far NaN near 51 task 51% | VAL reach 28/30 | VAL full 83/120 (coll 20, limit 7, timeout 10, med err 0.019) | Q 3.61 | 151 min
+[19:23:37] 280223 steps  1941 ep | train far NaN near 47 task 45% | VAL reach 28/30 | VAL full 88/120 (coll 20, limit 6, timeout 6, med err 0.019) | Q 3.52 | 163 min
+[19:35:30] 300000 steps  2047 ep | train far NaN near 42 task 39% | VAL reach 28/30 | VAL full 82/120 (coll 14, limit 21, timeout 3, med err 0.019) | Q 3.43 | 175 min
+[19:35:31] TRAINING COMPLETE: 300000 env steps (1951 of them moved-sphere replays), 293108 updates, 175.0 min, best validation 73%
