@@ -11,6 +11,7 @@ function [env, bank] = createTD3StandaloneCurriculum(source, options)
 %   SphereClearanceProgressWeight rewards gains in nearby arm clearance.
 %   ShortReachFraction sets the short share of ordinary Stage 2 resets.
 %   OffsetDistanceRangeM and OffsetStartClearanceM customize Stage 3.
+%   OffsetRadiusRangeM and OffsetStartSpreadScale vary its sphere and start geometry.
 
     arguments
         source (1,1) rl.env.rlFunctionEnv
@@ -41,6 +42,8 @@ function [env, bank] = createTD3StandaloneCurriculum(source, options)
         options.OffsetDistanceRangeM (1,2) double {mustBePositive,mustBeFinite} = [0.10 0.22]
         options.OffsetStartClearanceM (1,1) double {mustBeNonnegative,mustBeFinite} = 0.004
         options.OffsetLateralRadiusRange (1,2) double {mustBePositive,mustBeFinite} = [1.10 1.70]
+        options.OffsetRadiusRangeM (1,2) double {mustBePositive,mustBeFinite} = [0.018 0.028]
+        options.OffsetStartSpreadScale (1,1) double {mustBePositive,mustBeFinite} = 1
         options.OffsetPlacementAttempts (1,1) double {mustBeInteger,mustBePositive,mustBeFinite} = 1
     end
 
@@ -50,13 +53,16 @@ function [env, bank] = createTD3StandaloneCurriculum(source, options)
         'TD3:StandaloneSource','Use the diagnostic shared environment.');
     stream = RandStream('mt19937ar','Seed',options.Seed);
     offset = struct('distanceRange',options.OffsetDistanceRangeM,'startClearance',options.OffsetStartClearanceM, ...
-        'lateralRadiusRange',options.OffsetLateralRadiusRange,'placementAttempts',options.OffsetPlacementAttempts);
-    if options.Stage==3
+        'lateralRadiusRange',options.OffsetLateralRadiusRange,'radiusRange',options.OffsetRadiusRangeM, ...
+        'startSpread',options.OffsetStartSpreadScale,'placementAttempts',options.OffsetPlacementAttempts);
+    if options.Stage==3 || (options.Stage==4 && options.NumCases==0)
         assert(offset.distanceRange(1)>template.params.positionTolerance && ...
             offset.distanceRange(1)<offset.distanceRange(2), ...
             'TD3:OffsetRange','Choose an increasing offset distance range beyond the success tolerance.');
         assert(offset.lateralRadiusRange(1)<=offset.lateralRadiusRange(2), ...
             'TD3:OffsetLateralRange','Choose ordered lateral offset bounds in sphere radii.');
+        assert(offset.radiusRange(1)<=offset.radiusRange(2), ...
+            'TD3:OffsetRadiusRange','Choose ordered obstacle radius bounds.');
     end
     bank = struct('q',{},'target',{},'center',{},'radius',{});
     if options.NumCases > 0
@@ -221,7 +227,7 @@ function scene = sampleScene(state,stream,level,offset,focusDirection,focusAlign
     end
     p = state.params;
     distanceRange = [0.023 0.058; 0.042 0.13; offset.distanceRange; 0.13 0.28];
-    radiusRange = [0.018 0.028; 0.023 0.037];
+    radiusRange = [offset.radiusRange; 0.023 0.037];
     qCenter = [0 -0.60 0 -2.42 0 1.95 0.785 state.q(8:9)];
     startWidth = (0.07 + 0.035*level)*[1.5 1 1.2 1 1 1 1.4];
     goalWidth = (0.14 + 0.078*level)*[1.1 1.25 1.1 1 0.85 1 0.7];
@@ -233,6 +239,7 @@ function scene = sampleScene(state,stream,level,offset,focusDirection,focusAlign
     minimumClearance = 0.004;
     placementAttempts = 1;
     if level==3
+        startWidth = offset.startSpread*startWidth;
         minimumClearance = offset.startClearance;
         placementAttempts = offset.placementAttempts;
     end

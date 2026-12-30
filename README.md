@@ -504,6 +504,92 @@ one goal and hit the sphere in 11 cases. Both reached all 12 goals when
 the sphere was distant. The first audit's new detour had a minimum sampled
 clearance of 1.1 mm. The retained checkpoint remains the candidate.
 
+### Replay of successful TD3 detours
+
+`collectTD3SuccessfulDetours` runs the TD3 actor with seeded, temporally
+correlated exploration noise on blocked training scenes. The collector
+keeps successful paths with at least 5 mm of sphere clearance at sampled
+poses, including four checks per simulator command. It records the original
+goals and actor commands.
+
+`DetourReplayFile` and `DetourReplayCopies` add repeated entries for
+these experiences to the TD3 replay buffer. Before appending, the trainer
+replays the recorded commands, recomputes rewards with the current training
+settings, and checks the scene split and trajectory clearance. Checkpoints
+account for the added entries separately from simulator interactions and
+hindsight experience. The greedy policy uses the standard simulator at
+evaluation.
+
+The first replay-weighting trial collected nine verified paths from 38
+blocked training scenes. Their 815 original transitions cleared the sphere
+by 6.8–29.9 mm at the closest sampled pose per path. Six copies gave the
+detours 16.2% of the starting replay. After 2,837 new simulator steps, the
+selected checkpoint reached 3 of 12 first-audit blocked goals with eight
+sphere contacts and one timeout. The retained checkpoint reached 1 of 12
+with 11 sphere contacts. Both reached 12 of 12 on each distant-sphere
+control. The selected checkpoint missed the promotion gate.
+
+The first held-out bank produced zero goals with 5 mm of sampled clearance
+for either checkpoint. On the nine scenes used to collect detours, the
+greedy policy moved from two to three goals at that clearance criterion.
+
+On the second disjoint 12-scene bank, the retained checkpoint reached one
+goal with 11 collisions. The selected checkpoint reached zero with 12
+collisions. Both reached all 12 matched distant goals. Neither reached a
+goal with 5 mm of sampled clearance on the second blocked bank. The
+retained checkpoint remains the candidate.
+
+### Direct actor fit on TD3 detours
+
+`fitTD3DetourActor` fits the existing TD3 actor to its own verified detour
+commands and retained-policy reaching commands. Ordinary examples cover
+short, medium and matched distant-sphere reaches. Each episode has equal
+weight within its bank, with the detour weight concentrated on commands
+near the sphere. The critics and replay buffer are preserved during fitting.
+
+The experiment compares actor fits on blocked development cases while
+checking ordinary reaching. The selected actor is evaluated on separately
+seeded blocked cases. The primary metric is goal completion with at least
+5 mm of sphere clearance at four sampled poses per command, including the
+endpoint. Distant-sphere controls preserve the original starts and goals.
+
+The trial used 815 commands from nine verified TD3 detours and 1,029
+ordinary-reaching commands from 48 retained-policy episodes. The selected
+fit improved from 0 of 24 to 1 of 24 development goals at the clearance
+criterion. Across two fresh blocked banks, it reached 0 of 24 goals at
+5 mm, compared with 1 of 24 for the retained checkpoint. Both completed
+one fresh blocked goal and had 23 collisions. Each finished all 12
+short and all 12 medium control reaches, as well as all 24 matched
+distant-sphere reaches. The retained checkpoint remains the candidate.
+
+On the nine detour training scenes, the fitted actor completed five reaches
+at the 5 mm criterion in closed-loop evaluation. The retained actor
+completed two. The fit improved on the demonstrated scenes while its
+clearance score on fresh scenes fell from one to zero.
+
+### Training detours from varied obstacle geometry
+
+`OffsetRadiusRangeM` and `OffsetStartSpreadScale` vary Stage 3 sphere
+sizes and starting joint poses. The collector uses three geometry groups
+and compares the distant-sphere actor path against the active sphere.
+An optional `InsetRadiusM` identifies grazing intersections by checking
+the same path against a smaller sphere. Accepted cases retain their full
+original sphere.
+
+Commands come from the retained and self-imitation TD3 actors, using
+seeded exploration. The training bank excludes the known development
+and audit targets. It keeps one verified path per new scene and replays
+the combined bank with the original goals, sphere geometry and 5 mm
+sampled clearance before it is used for fitting.
+
+The collection added nine detours in each of three sphere-size groups.
+With the original nine examples, the bank contains 36 verified paths,
+36 distinct starts and sphere centers, and 2,079 TD3 commands. The new
+sphere radii span 13.5–31.2 mm, compared with 22.9–27.6 mm in the
+original bank. Coverage increased from four to six placement octants
+relative to the starting end effector. All 36 paths passed replay
+verification with at least 5 mm of sampled clearance.
+
 ## Historical waypoint planner demo
 
 On the `TD3` branch, run this from the repository root in MATLAB.

@@ -24,52 +24,16 @@ function report = bootstrapTD3Actor(agent, replayEnv, scenarios, options)
     rng(options.Seed, 'twister');
 
     [observations, actions, expertSteps, weights] = replayExpertCases(replayEnv, scenarios, options.NearObstacleWeight);
-    actor = getActor(agent);
-    network = getModel(actor);
-    initialLoss = regressionLoss(network, observations, actions, weights);
-    firstMoment = [];
-    secondMoment = [];
-    iteration = 0;
+    fit = fitTD3ActorActions(agent,observations,actions,weights, ...
+        options.Epochs,options.MiniBatchSize,options.LearnRate);
     count = size(observations,2);
-    epochLoss = zeros(options.Epochs,1);
-    totalWeight = count;
-    if ~isempty(weights)
-        totalWeight = sum(weights);
-    end
-
-    for epoch = 1:options.Epochs
-        order = randperm(count);
-        totalLoss = 0;
-        for startIndex = 1:options.MiniBatchSize:count
-            batch = order(startIndex:min(startIndex+options.MiniBatchSize-1,count));
-            inputs = dlarray(observations(:,batch), 'CB');
-            targets = dlarray(actions(:,batch), 'CB');
-            batchWeights = [];
-            batchWeight = numel(batch);
-            if ~isempty(weights)
-                batchWeights = weights(batch);
-                batchWeight = sum(batchWeights);
-            end
-            [loss, gradients] = dlfeval(@actorGradients, network, inputs, targets, batchWeights);
-            iteration = iteration + 1;
-            [network, firstMoment, secondMoment] = adamupdate(network, gradients, ...
-                firstMoment, secondMoment, iteration, options.LearnRate);
-            totalLoss = totalLoss + batchWeight*double(extractdata(loss));
-        end
-        epochLoss(epoch) = totalLoss/totalWeight;
-    end
-
-    finalLoss = regressionLoss(network, observations, actions, weights);
-    assert(isfinite(finalLoss), 'TD3:BootstrapLoss', 'Actor regression produced a nonfinite loss.');
-    actor = setModel(actor, network);
-    setActor(agent, actor);
 
     report = struct('NumScenarios', numel(scenarios), 'NumTransitions', count, ...
-        'InitialLoss', initialLoss, 'FinalLoss', finalLoss, 'EpochLoss', epochLoss, ...
+        'InitialLoss', fit.InitialLoss, 'FinalLoss', fit.FinalLoss, 'EpochLoss', fit.EpochLoss, ...
         'ExpertSteps', expertSteps, 'NearObstacleWeight', options.NearObstacleWeight, ...
         'WeightedTransitions', nnz(weights > 1));
     fprintf('Actor warm start: %d verified expert steps from %d cases. MSE %.4g to %.4g.\n', ...
-        count, numel(scenarios), initialLoss, finalLoss);
+        count, numel(scenarios), fit.InitialLoss, fit.FinalLoss);
     if ~isempty(weights)
         fprintf('Clearance weighting applied to %d/%d transitions.\n', report.WeightedTransitions, count);
     end
@@ -134,26 +98,5 @@ function [observations, actions, steps, weights] = replayExpertCases(env, scenar
     actions = actions(:,1:cursor);
     if ~isempty(weights)
         weights = weights(1:cursor);
-    end
-end
-
-function mse = regressionLoss(network, observations, actions, weights)
-    predictions = predict(network, dlarray(observations,'CB'));
-    difference = extractdata(predictions)-actions;
-    mse = double(actionLoss(difference, weights));
-end
-
-function [loss, gradients] = actorGradients(network, inputs, targets, weights)
-    predictions = forward(network, inputs);
-    loss = actionLoss(predictions-targets, weights);
-    gradients = dlgradient(loss,network.Learnables);
-end
-
-function loss = actionLoss(difference, weights)
-    squared = difference.^2;
-    if isempty(weights)
-        loss = mean(squared,'all');
-    else
-        loss = sum(mean(squared,1).*weights, 'all') / sum(weights);
     end
 end

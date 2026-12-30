@@ -16,8 +16,8 @@ function [bank, directPairs] = addTD3DistantDemonstrations(bank, state, options)
     assert(isvector(bank) && options.NumPairs <= numel(bank), 'TD3:DistantDemonstrationCount', ...
         'NumPairs must fit within the supplied scenario bank.');
 
-    pairs = bank(1:options.NumPairs);
-    for index = 1:numel(pairs)
+    pairs = bank(1:options.NumPairs);can 
+    for index = 1:numel(pairs)okay go
         scenario = pairs(index);
         sphere = collisionSphere(scenario.radius);
         sphere.Pose = trvec2tform(scenario.center(:).');

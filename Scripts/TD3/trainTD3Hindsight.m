@@ -11,6 +11,8 @@ function report = trainTD3Hindsight(options)
 %   ObstacleRecoveryFraction mixes pre-contact resets into live training.
 %   BlockedFraction mixes full obstacle tasks into live training. Supply both
 %   held-out blocked banks to select and audit on matched blocked-offset tasks.
+%   DetourReplayFile and DetourReplayCopies weight successful exploratory
+%   commands from blocked training scenes in the native one-step buffer.
 %   SphereClearanceProgressWeight applies a signed gain within the margin.
 %   ShortReachFraction distributes the remaining Stage 2 resets by range.
 %   ReplayAnchorTransitions keeps a suffix of complete saved replay batches.
@@ -45,6 +47,8 @@ function report = trainTD3Hindsight(options)
         options.BlockedFraction (1,1) double {mustBeInRange(options.BlockedFraction,0,1)} = 0
         options.BlockedDevelopmentScenes struct = struct([])
         options.BlockedAuditScenes struct = struct([])
+        options.DetourReplayFile (1,1) string = ""
+        options.DetourReplayCopies (1,1) double {mustBeInteger,mustBeNonnegative,mustBeFinite} = 0
         options.SphereClearanceProgressWeight (1,1) double {mustBeNonnegative,mustBeFinite} = 0
         options.SphereClearanceProgressMarginM (1,1) double {mustBePositive,mustBeFinite} = 0.030
         options.ShortReachFraction (1,1) double {mustBeInRange(options.ShortReachFraction,0,1)} = 0.30
@@ -86,8 +90,11 @@ function report = trainTD3Hindsight(options)
     end
     if resumedHindsight
         replayHistory = starting.replayHistory;
+        if ~isfield(replayHistory,'detour')
+            [replayHistory.detour] = deal(0);
+        end
         assert(sum([replayHistory.physical])+archivedPhysicalSteps==startSteps && ...
-            sum([replayHistory.physical])+sum([replayHistory.relabeled])==replay.Length, ...
+            sum([replayHistory.physical])+sum([replayHistory.relabeled])+sum([replayHistory.detour])==replay.Length, ...
             'TD3:HindsightReplay','The saved replay counts must match the checkpoint and step history.');
         if options.ReplayAnchorTransitions>0
             [replayHistory,removedSteps] = retainRecentReplay(replay,replayHistory,options.ReplayAnchorTransitions);
@@ -132,8 +139,18 @@ function report = trainTD3Hindsight(options)
         'TD3:HindsightBudget','Allow at least one full episode in each block.');
     assert(~options.WarmupCriticsFirstBlock || numel(options.StepTargets)>1, ...
         'TD3:HindsightWarmupBudget','Include an actor-training block after the critic warm-up.');
+    detourReplay = [];
+    assert((options.DetourReplayCopies>0)==(strlength(options.DetourReplayFile)>0), ...
+        'TD3:DetourReplayOptions','Supply both a detour replay file and a positive copy count.');
+    if options.DetourReplayCopies>0
+        assert(options.Stage==3 && options.BlockedFraction>0 && isfile(options.DetourReplayFile), ...
+            'TD3:DetourReplayOptions','Use verified detour replay with a Stage 3 blocked training bank.');
+        savedDetours = load(options.DetourReplayFile,'detours');
+        detourReplay = replayTD3SuccessfulDetours(training,savedDetours.detours,options.BlockedScenes,trainingSeed);
+    end
     % A spare slot keeps allExperiences in chronological order throughout.
-    totalPossible = replay.Length+2*(options.StepTargets(end)+minimumBlock);
+    detourCopies = options.DetourReplayCopies*numel(detourReplay);
+    totalPossible = replay.Length+detourCopies+2*(options.StepTargets(end)+minimumBlock);
     if ~resumedHindsight
         totalPossible = totalPossible+startSteps;
     end
@@ -211,6 +228,15 @@ function report = trainTD3Hindsight(options)
         options.MatchAuditHorizon && ~alreadyMatched);
     if ~resumedHindsight
         replayHistory = appendNewGoals(replay,0,training.Info,options.Seed);
+    end
+    if detourCopies>0
+        beforeDetours = replay.Length;
+        append(replay,repmat(detourReplay,options.DetourReplayCopies,1));
+        assert(replay.Length==beforeDetours+detourCopies, ...
+            'TD3:DetourReplayAppend','The detour append must preserve existing replay and every new transition.');
+        replayHistory(end+1) = struct('physical',0,'relabeled',0,'relabelSuccesses',0,'detour',detourCopies);
+        fprintf('DETOUR REPLAY VERIFIED. %d original transitions, %d weighted entries, %.1f%% of the starting buffer.\n', ...
+            numel(detourReplay),detourCopies,100*detourCopies/replay.Length);
     end
     assert(sum([replayHistory.relabelSuccesses])>0, ...
         'TD3:HindsightSeedReplay','The starting replay yielded no reached hindsight goals.');
@@ -344,7 +370,7 @@ function banks = createReachBanks(source,options,baseSeed,blocked)
 end
 
 function [history,removedSteps] = retainRecentReplay(replay,history,minimumTransitions)
-    batchLengths = [history.physical]+[history.relabeled];
+    batchLengths = [history.physical]+[history.relabeled]+[history.detour];
     keepCount = find(cumsum(batchLengths(end:-1:1))>=minimumTransitions,1);
     removedSteps = 0;
     if isempty(keepCount) || keepCount==numel(history)
@@ -529,7 +555,7 @@ function [timeouts,cost] = earlierReachingTimeouts(data,history,next,params,reac
     first = 1;
     for block = history
         firstSynthetic = first+block.physical;
-        first = firstSynthetic+block.relabeled;
+        first = firstSynthetic+block.relabeled+block.detour;
         physical(firstSynthetic:first-1) = false;
     end
     candidates = find(physical & [data.IsDone]==1 & ~reached);
@@ -565,7 +591,8 @@ function summary = appendNewGoals(replay,previousLength,state,seed)
     before = replay.Length;
     append(replay,new);
     assert(replay.Length==before+numel(new),'TD3:HindsightAppend','Replay lost original transitions.');
-    summary = struct('physical',numel(fresh),'relabeled',height(trace),'relabelSuccesses',nnz([new.IsDone]==1));
+    summary = struct('physical',numel(fresh),'relabeled',height(trace), ...
+        'relabelSuccesses',nnz([new.IsDone]==1),'detour',0);
     fprintf('REPLAY: %d physical transitions, %d added hindsight transitions, %d hindsight successes.\n', ...
         summary.physical,summary.relabeled,summary.relabelSuccesses);
 end

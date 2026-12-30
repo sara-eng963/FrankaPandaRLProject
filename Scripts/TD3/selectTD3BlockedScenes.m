@@ -3,16 +3,22 @@ function [blocked,evidence] = selectTD3BlockedScenes(source,agent,scenes,options
 % Each scene is replayed with the sphere moved away. Check accepted poses
 % against the original sphere and keep the original scene if the distant
 % rollout reaches the target and at least one of its poses intersects.
+% With InsetRadiusM, mark whether the same route also intersects a smaller
+% sphere at that center. The original selected geometry is preserved.
 
     arguments
         source (1,1) rl.env.rlFunctionEnv
         agent (1,1) rl.agent.rlTD3Agent
         scenes (1,:) struct
         options.Seed (1,1) double {mustBeInteger,mustBeInRange(options.Seed,0,4294967295)} = 11001
+        options.InsetRadiusM (1,1) double {mustBeNonnegative,mustBeFinite} = 0
     end
 
     assert(~isempty(scenes) && all(any([scenes.center]~=3,1)), ...
         'TD3:BlockedScenes','Supply a nonempty bank of active spheres.');
+    checkInset = options.InsetRadiusM>0;
+    assert(all([scenes.radius]>options.InsetRadiusM), ...
+        'TD3:BlockedSceneInset','The inset must leave a positive sphere radius.');
     callerRng = rng;
     restoreRng = onCleanup(@() rng(callerRng));
     rng(options.Seed,'twister');
@@ -22,12 +28,17 @@ function [blocked,evidence] = selectTD3BlockedScenes(source,agent,scenes,options
     policy = getGreedyPolicy(agent);
     count = numel(scenes);
     contactStep = NaN(count,1);
+    insetContact = false(count,1);
     distantSteps = zeros(count,1);
     reached = false(count,1);
     for index = 1:count
         scene = scenes(index);
         sphere = collisionSphere(scene.radius);
         sphere.Pose = trvec2tform(scene.center(:).');
+        if checkInset
+            inset = collisionSphere(scene.radius-options.InsetRadiusM);
+            inset.Pose = sphere.Pose;
+        end
         obs = reset(env);
         reset(policy);
         state = env.Info;
@@ -43,6 +54,9 @@ function [blocked,evidence] = selectTD3BlockedScenes(source,agent,scenes,options
                     collision.checkRobotCollision(state.robot,state.q,sphere,state.params.skipPairs)
                 contactStep(index) = stepIndex;
             end
+            if checkInset && state.failureCode==0 && ~isnan(contactStep(index)) && ~insetContact(index)
+                insetContact(index) = collision.checkRobotCollision(state.robot,state.q,inset,state.params.skipPairs);
+            end
             if done
                 break;
             end
@@ -55,4 +69,7 @@ function [blocked,evidence] = selectTD3BlockedScenes(source,agent,scenes,options
     blocked = scenes(selected);
     evidence = table((1:count).',reached,distantSteps,contactStep,selected, ...
         VariableNames={'Case','DistantReached','DistantSteps','FirstContactStep','Selected'});
+    if checkInset
+        evidence.InsetContact = insetContact;
+    end
 end
