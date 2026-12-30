@@ -1,5 +1,20 @@
 # Franka Panda RL
 
+## Progress 4 · IK demo and evaluation
+
+Use the **progress4-ik** branch. Open the folder containing `runProgress4IK.m`
+as the MATLAB Current Folder. No agent checkpoint or training is needed for IK.
+
+```matlab
+trial = runProgress4IK(1);      % Quick visual demo of one saved case
+results = runProgress4IK();     % All 30 cases, without animation
+```
+
+For the report example, use `trial = runProgress4IK(16);`. Earlier cases are
+replayed first to reproduce the planner's random sequence. Only case 16 is
+animated. See [Progress 4 instructions](docs/Progress4-IK.md) for setup,
+metrics and CSV export.
+
 ## Project Overview
 
 Autonomous reaching and obstacle avoidance with reinforcement learning on a
@@ -11,7 +26,7 @@ are not prerequisites for using the shared environment.
 
 ## Requirements
 
-- MATLAB R2025b.
+- MATLAB R2025b for the original project. The Progress 4 IK workflow was also tested on R2024b.
 - Reinforcement Learning Toolbox: `rlFunctionEnv` and RL specifications/agents.
 - Robotics System Toolbox: robot kinematics, collision geometry, IK and manipulator RRT.
 - Deep Learning Toolbox: agent networks and SAC workflows.
@@ -21,14 +36,16 @@ Git is needed to clone/manage the source.
 
 ## Quick Start
 
-Clone the main branch in a terminal:
+For Progress 4, clone the IK branch in a terminal:
 
 ```sh
-git clone --branch main https://github.com/sara-eng963/FrankaPandaRLProject.git
+git clone --branch progress4-ik --single-branch https://github.com/sara-eng963/FrankaPandaRLProject.git
 cd FrankaPandaRLProject
 ```
 
-Open MATLAB in that repository directory:
+Open MATLAB in that repository directory and use the commands at the top
+of this page. The following example is for exploring the shared environment
+separately.
 
 ```matlab
 addpath(pwd,fullfile(pwd,'Scripts'));
