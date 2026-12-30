@@ -36,10 +36,12 @@ Git is needed to clone/manage the source.
 
 ## Quick Start
 
-For Progress 4, clone the IK branch in a terminal:
+For Progress 4, clone the IK branch in a terminal. The command skips the
+unrelated 342 MB SAC checkpoint for this checkout. To fetch it later for
+the older SAC workflow, run `git lfs pull` inside the cloned repository.
 
 ```sh
-git clone --branch progress4-ik --single-branch https://github.com/sara-eng963/FrankaPandaRLProject.git
+git -c "lfs.fetchexclude=*" clone --branch progress4-ik --single-branch --depth 1 https://github.com/sara-eng963/FrankaPandaRLProject.git
 cd FrankaPandaRLProject
 ```
 
